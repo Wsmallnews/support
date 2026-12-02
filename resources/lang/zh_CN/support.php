@@ -38,6 +38,12 @@ return [
             'label' => '排序',
             'helper' => '留空自动分配到末尾',
         ],
+        'table_repeater' => [
+            'toggle_columns' => '列设置',
+            'toggle_columns_tooltip' => '选择要显示的列',
+            'hidden_columns' => '隐藏列',
+            'hidden_columns_helper' => '勾选的列将不再显示，已填写的值会保留',
+        ],
     ],
     'status_filter' => [
         'label' => '状态',

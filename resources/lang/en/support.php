@@ -38,6 +38,12 @@ return [
             'label' => 'Order',
             'helper' => 'Leave blank to assign to the end automatically',
         ],
+        'table_repeater' => [
+            'toggle_columns' => 'Columns',
+            'toggle_columns_tooltip' => 'Choose the columns to show',
+            'hidden_columns' => 'Hidden Columns',
+            'hidden_columns_helper' => 'Ticked columns are hidden; values already entered are kept',
+        ],
     ],
     'status_filter' => [
         'label' => 'Status',
