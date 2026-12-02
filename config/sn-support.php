@@ -56,6 +56,21 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Exchange Rates
+    |--------------------------------------------------------------------------
+    |
+    | Static fallback rates between currencies, keyed "SOURCE:TARGET":
+    | 'USD:CNY' => '7.2' means 1 USD = 7.2 CNY. The sn_exchange_rates table takes
+    | priority; bind another ExchangeRateResolver to use an external API.
+    |
+    */
+
+    'exchange_rates' => [
+        //
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Filament Action Components
     |--------------------------------------------------------------------------
     |
@@ -223,6 +238,21 @@ return [
             /** Default content type */
             'default_type' => ContentType::Richtext,
         ],
+    ],
+
+    /*
+        |--------------------------------------------------------------------------
+        | Cache
+        |--------------------------------------------------------------------------
+        |
+        | Cache stores split by purpose (null = default store). preference_store holds persistent
+        | user-preference data with no TTL whose loss is harmless (e.g. tableRepeater column
+        | visibility); point it at a dedicated redis db / cache table so cache:clear or site-level
+        | caches do not wipe it. Rebuildable compiled output (sitemap / feed) stays out of it.
+        |
+    */
+    'cache' => [
+        'preference_store' => null,
     ],
 
     /*

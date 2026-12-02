@@ -26,11 +26,14 @@ use Spatie\LaravelSettings\Models\SettingsProperty;
 use Wsmallnews\Support\Commands\RunScheduledTasksCommand;
 use Wsmallnews\Support\Commands\SupportInstallCommand;
 use Wsmallnews\Support\Features\Composition\CompositionRegistry;
+use Wsmallnews\Support\Features\Exchange\DbExchangeRateResolver;
+use Wsmallnews\Support\Features\Exchange\ExchangeRateResolver;
 use Wsmallnews\Support\Features\Feed\FeedRegistry;
 use Wsmallnews\Support\Features\Modules\Module;
 use Wsmallnews\Support\Features\Modules\ModuleRegistry;
 use Wsmallnews\Support\Features\Search\SearchRegistry;
 use Wsmallnews\Support\Features\Seo\Seo;
+use Wsmallnews\Support\Features\Seo\SeoRegistry;
 use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Features\Site\SiteRegistry;
 use Wsmallnews\Support\Features\Site\SiteRouteRegistry;
@@ -72,49 +75,37 @@ class SupportServiceProvider extends PackageServiceProvider
         ));
 
         // Composition registry, keyed by module id
-        $this->app->singleton(CompositionRegistry::class, function (): CompositionRegistry {
-            return new CompositionRegistry;
-        });
+        $this->app->singleton(CompositionRegistry::class);
+
+        // Exchange rate source (replaceable: an external API binds its own resolver)
+        $this->app->bind(ExchangeRateResolver::class, DbExchangeRateResolver::class);
 
         // Scheduled task registry
-        $this->app->singleton(ScheduledTaskRegistry::class, function (): ScheduledTaskRegistry {
-            return new ScheduledTaskRegistry;
-        });
+        $this->app->singleton(ScheduledTaskRegistry::class);
 
         // Global search registry
-        $this->app->singleton(SearchRegistry::class, function (): SearchRegistry {
-            return new SearchRegistry;
-        });
+        $this->app->singleton(SearchRegistry::class);
 
-        // SEO renderer: page declarations plus module defaults
-        $this->app->singleton(Seo::class, function (): Seo {
-            return new Seo;
-        });
+        // SEO site defaults, written once while sites are registered
+        $this->app->singleton(SeoRegistry::class);
+
+        // Request-scoped SEO of the current page, rebuilt by the sn-resolve-seo middleware
+        $this->app->scoped(Seo::class);
 
         // Sitemap registry
-        $this->app->singleton(SitemapRegistry::class, function (): SitemapRegistry {
-            return new SitemapRegistry;
-        });
+        $this->app->singleton(SitemapRegistry::class);
 
         // RSS feed registry
-        $this->app->singleton(FeedRegistry::class, function (): FeedRegistry {
-            return new FeedRegistry;
-        });
+        $this->app->singleton(FeedRegistry::class);
 
         // Site registry (filled by Filament plugins while panels are constructed)
-        $this->app->singleton(SiteRegistry::class, function (): SiteRegistry {
-            return new SiteRegistry;
-        });
+        $this->app->singleton(SiteRegistry::class);
 
         // Per-site route extensions, keyed by module + module-defined slot
-        $this->app->singleton(SiteRouteRegistry::class, function (): SiteRouteRegistry {
-            return new SiteRouteRegistry;
-        });
+        $this->app->singleton(SiteRouteRegistry::class);
 
         // Request-scoped site context (reset per request, Octane-safe)
-        $this->app->scoped(SiteContext::class, function (): SiteContext {
-            return new SiteContext;
-        });
+        $this->app->scoped(SiteContext::class);
 
         // sn-resolve-seo:{module} rebuilds the page SEO context; a normal, non-persistent middleware
         $this->app['router']->aliasMiddleware('sn-resolve-seo', ResolveSeo::class);
@@ -324,6 +315,7 @@ class SupportServiceProvider extends PackageServiceProvider
             'create_sn_scheduled_tasks_table',
             'create_sn_compositions_table',
             'create_sn_pages_table',
+            'create_sn_exchange_rates_table',
             'add_teams_fields_to_activity_log_table',
         ];
     }
