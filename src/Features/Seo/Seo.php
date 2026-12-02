@@ -2,15 +2,13 @@
 
 namespace Wsmallnews\Support\Features\Seo;
 
-use Closure;
 use Illuminate\Support\HtmlString;
 use Stringable;
-use Wsmallnews\Support\Features\Site\Site;
 use Wsmallnews\Support\Features\Site\SiteContext;
 
 /**
- * SEO renderer: per-module site defaults plus the current page context (rebuilt by init()).
- * See the Seo section of the README.
+ * SEO renderer of the current page: the page declarations plus the site defaults of its module.
+ * Request-scoped and rebuilt by init(). See the Seo section of the README.
  *
  * @method SeoPage title(?string $title)
  * @method SeoPage description(?string $description)
@@ -24,17 +22,11 @@ use Wsmallnews\Support\Features\Site\SiteContext;
  */
 class Seo implements Stringable
 {
-    /**
-     * @var array<string, array<string, array|Closure>> module => siteId => defaults, closures resolved lazily
-     */
-    protected array $configs = [];
-
     /** Module the current page belongs to; null falls back to global defaults. */
     protected ?string $forModule = null;
 
     /**
-     * Resolved defaults cache, invalidated by init() and config().
-     *
+     * Resolved defaults cache, invalidated by init() when the page or its site changes.
      *
      * @var ?array{site_name: string, description: ?string, image: ?string, favicon: ?string, analytics_code: ?string}
      */
@@ -46,27 +38,9 @@ class Seo implements Stringable
     /** Page-level SEO value object. */
     protected SeoPage $page;
 
-    public function __construct()
+    public function __construct(protected SeoRegistry $registry)
     {
         $this->page = new SeoPage;
-    }
-
-    /*
-     * ---------- Module registration and resolution ----------
-     */
-
-    /** Declare defaults for one site; repeated calls merge. */
-    public function config(string $module, array | Closure $config, Site $site): static
-    {
-        $current = $this->configs[$module][$site->id()] ?? null;
-
-        $this->configs[$module][$site->id()] = $current === null
-            ? $config                                   // stored as-is so closures stay lazy
-            : array_merge($this->resolveConfig($current), $this->resolveConfig($config));
-
-        $this->resolvedDefaults = null;
-
-        return $this;
     }
 
     /** Start a page: rebuild the page context and bind its module. Called by the sn-resolve-seo middleware. */
@@ -87,8 +61,7 @@ class Seo implements Stringable
     }
 
     /**
-     * Site defaults: module config (closures resolved now) with a per-key global fallback.
-     *
+     * Site defaults: what the module declared for the current site, each key with a global fallback.
      *
      * @return array{site_name: string, description: ?string, image: ?string, favicon: ?string, analytics_code: ?string}
      */
@@ -98,56 +71,18 @@ class Seo implements Stringable
         $marker = ($site?->id() ?? '-') . '|' . ($this->forModule ?? '-');
 
         if ($this->resolvedDefaults === null || $this->resolvedFor !== $marker) {
-            $this->resolvedDefaults = $this->resolveDefaults();
+            $this->resolvedDefaults = $this->registry->resolve($this->forModule, $site);
             $this->resolvedFor = $marker;
         }
 
         return $this->resolvedDefaults;
     }
 
-    /**
-     * @return array{site_name: string, description: ?string, image: ?string, favicon: ?string, analytics_code: ?string}
-     */
-    protected function resolveDefaults(): array
-    {
-        $module = $this->forModule;
-        $site = app(SiteContext::class)->site();
-
-        $config = [];
-
-        if ($module !== null && $site !== null) {
-            $stored = $this->configs[$module][$site->id()] ?? null;
-
-            $config = $stored !== null ? $this->resolveConfig($stored) : [];
-        }
-
-        return [
-            'site_name' => $config['site_name'] ?? config('app.name'),
-            'description' => $config['description'] ?? null,
-            'image' => $config['image'] ?? null,
-            'favicon' => $config['favicon'] ?? null,
-            'analytics_code' => $config['analytics_code'] ?? null,
-        ];
-    }
-
-    protected function resolveConfig(array | Closure $config): array
-    {
-        return $config instanceof Closure ? $config() : $config;
-    }
-
-    /*
-     * ---------- Page context ----------
-     */
-
     /** Current page context. */
     public function page(): SeoPage
     {
         return $this->page;
     }
-
-    /*
-     * ---------- Page data declaration (forwarded to the current SeoPage via __call) ----------
-     */
 
     /**
      * Forward page declarations to SeoPage, so new page methods need no change here.
@@ -162,10 +97,6 @@ class Seo implements Stringable
 
         throw new \BadMethodCallException(sprintf('Call to undefined method %s::%s()', static::class, $method));
     }
-
-    /*
-     * ---------- Rendering ----------
-     */
 
     /** Render every SEO tag for <head>: page declarations with module defaults as fallback. */
     public function render(): HtmlString

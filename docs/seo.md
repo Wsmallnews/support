@@ -19,9 +19,11 @@
 
 ```php
 use Wsmallnews\Support\Facades\Seo;
+use Wsmallnews\Support\Facades\SeoRegistry;
 
-// 站点级默认值（SiteService 中注册；闭包渲染期才解析，自动跟随租户）
-Seo::config('sn-cms', function (): array {
+// 站点级默认值（SiteService 中经 SeoRegistry facade 注册；闭包渲染期才解析，自动跟随租户）
+// Seo 本身是请求级的，只管当前页面：默认值不能写在它身上，否则常驻进程（Octane）下第二个请求就丢
+SeoRegistry::config('sn-cms', function (): array {
     $general = app(GeneralSettings::class);
 
     return [

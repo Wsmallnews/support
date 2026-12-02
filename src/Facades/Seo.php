@@ -7,7 +7,8 @@ use Illuminate\Support\HtmlString;
 use Wsmallnews\Support\Features\Seo\SeoPage;
 
 /**
- * @method static static config(string $module, array|\Closure $config, Site $site)
+ * Site defaults are declared through the `SeoRegistry` facade, not here.
+ *
  * @method static static init(?string $module = null)
  * @method static ?string getFor()
  * @method static array defaults()

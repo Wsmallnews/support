@@ -473,13 +473,14 @@ Config keys (fallbacks; a module passes its site's `feed.*` section through as t
 
 ### Seo
 
-`Seo` holds per-module site defaults and the current page context.
+Site defaults live in the `SeoRegistry` registry (facade `SeoRegistry`), declared once per site; `Seo` is request-scoped and renders the current page.
 
 ```php
 use Wsmallnews\Support\Facades\Seo;
+use Wsmallnews\Support\Facades\SeoRegistry;
 
 // Site defaults, once per site in the site service
-Seo::config('sn-cms', [
+SeoRegistry::config('sn-cms', [
     'site_name' => fn () => config('app.name'),
     'description' => fn () => null,
     'image' => fn () => null,
@@ -536,6 +537,9 @@ Store money as **integer minor units** in the database, never as floats.
 - Split amounts with `allocate()`; it distributes the remainder so the total is preserved.
 - Currency resolution: `config('app.currency')` → `sn-support.currency` → `CNY`.
 - `MoneyCast::class . ':currency'` binds a per-row currency column; plain `MoneyCast::class` always uses the site currency.
+
+- `sn_money()->exchangeRate('USD', 'CNY')` returns the rate as a string (the forward pair, else the reciprocal of the reverse pair) and throws `SupportException` when neither direction is known; `sn_money()->convertMinor(1000, 'USD', 'CNY', rounding: 'up')` converts minor units and rounds once.
+- Rates live in `sn_exchange_rates` (panel page System › Exchange Rates), with `sn-support.exchange_rates` as a static fallback; bind another `ExchangeRateResolver` to use an external API.
 
 ```php
 sn_money()->format(1999);                              // ￥19.99
