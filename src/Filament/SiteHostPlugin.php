@@ -32,9 +32,26 @@ class SiteHostPlugin implements Plugin
     /** @var array<string, SiteConfig> */
     protected array $siteConfigs = [];
 
+    /** @var array{guard?: string, user_type?: string} */
+    protected array $auth = [];
+
     public function getId(): string
     {
         return 'sn-site-host';
+    }
+
+    /**
+     * Auth for every site this host declares on this panel (same contract as the plugin registrars:
+     * one guard and one identity type per panel, never per site). Omitted keys fall back to the
+     * defaults.
+     *
+     * @param  array{guard?: string, user_type?: string}  $auth
+     */
+    public function auth(array $auth): static
+    {
+        $this->auth = array_replace($this->auth, $auth);
+
+        return $this;
     }
 
     /**
@@ -78,7 +95,7 @@ class SiteHostPlugin implements Plugin
                 $config->mode('platform');
             }
 
-            app(SiteRegistry::class)->register($config->toSite());
+            app(SiteRegistry::class)->register($config->toSite($this->auth));
         }
     }
 

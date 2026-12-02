@@ -17,6 +17,8 @@ final class Site
      * @param  array<string>  $middleware
      * @param  array<string, mixed>  $options  Explicit module options for this site
      * @param  array<string, mixed>  $panelDefaults  Admin component defaults for this site
+     * @param  string  $authGuard  Guard the site authenticates with; fixed per panel by its plugin
+     * @param  string  $authUserType  Identity model the site resolves (member, user, ...); same rule as the guard
      */
     public function __construct(
         public readonly string $pluginId,
@@ -32,6 +34,8 @@ final class Site
         public readonly string $routeNamePrefix,
         public readonly bool $routable,
         public readonly ?string $sourceSiteKey,
+        public readonly string $authGuard,
+        public readonly string $authUserType,
         public readonly ?string $label = null,
         public readonly array $options = [],
         public readonly array $panelDefaults = [],

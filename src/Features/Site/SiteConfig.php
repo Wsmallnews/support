@@ -283,7 +283,12 @@ final class SiteConfig
         return $this->sourceSiteKey;
     }
 
-    public function toSite(): Site
+    /**
+     * Freeze the builder into an immutable Site.
+     *
+     * @param  array{guard?: string, user_type?: string}  $auth  Auth of the plugin registration this site belongs to; omitted keys fall back to the module's top-level `auth` config, then to the defaults
+     */
+    public function toSite(array $auth = []): Site
     {
         if (trim($this->panelId) === '') {
             throw new InvalidArgumentException("Site [{$this->pluginId}:{$this->key}] has no panel id resolved.");
@@ -296,6 +301,12 @@ final class SiteConfig
         $routeNamePrefix = $this->routeNamePrefix !== null
             ? rtrim($this->routeNamePrefix, '.') . '.'
             : "{$this->pluginId}.{$this->key}.";
+
+        // Auth is decided per plugin per panel, never per site, so sibling sites cannot disagree.
+        $auth += [
+            'guard' => (string) config("{$this->pluginId}.auth.guard", 'web'),
+            'user_type' => (string) config("{$this->pluginId}.auth.user_type", 'member'),
+        ];
 
         return new Site(
             pluginId: $this->pluginId,
@@ -315,6 +326,8 @@ final class SiteConfig
             options: $this->options,
             panelDefaults: $this->panelDefaults,
             scopes: $this->scopes,
+            authGuard: $auth['guard'],
+            authUserType: $auth['user_type'],
         );
     }
 }

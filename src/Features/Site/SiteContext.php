@@ -24,7 +24,7 @@ final class SiteContext
      * How each auth user type becomes the current identity (member, user, store, ...).
      *
      * Support cannot depend on those modules, so every module registers its own
-     * resolver; the site's `auth.user_type` option picks one at read time.
+     * resolver; the site's `authUserType` picks one at read time.
      *
      * @var array<string, Closure(Site, string): ?Model>
      */
@@ -121,16 +121,16 @@ final class SiteContext
         return $this->site?->getOption($path, $default) ?? $default;
     }
 
-    /** Guard the site authenticates with (module default under `auth.guard`). */
+    /** Guard the site authenticates with (an identity field of the site, fixed by its plugin per panel). */
     public function getGuard(): string
     {
-        return (string) $this->option('auth.guard', 'web');
+        return $this->site?->authGuard ?? 'web';
     }
 
     /** Auth user type the site expects, e.g. `user` or `member`. */
     public function getAuthUserType(): string
     {
-        return (string) $this->option('auth.user_type', 'user');
+        return $this->site?->authUserType ?? 'member';
     }
 
     /** @return array{scope_type: string, scope_id: int}|array{} */

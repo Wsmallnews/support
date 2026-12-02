@@ -36,6 +36,23 @@ trait RegistersSites
     /** @var array<class-string|string, mixed> */
     protected array $sitePages = [];
 
+    /** @var array{guard?: string, user_type?: string} */
+    protected array $auth = [];
+
+    /**
+     * Auth for every site this plugin declares on this panel. It is set here and not on the single
+     * site on purpose: one guard and one identity type per plugin per panel, so a site can never
+     * disagree with its siblings. Omitted keys fall back to the module's top-level `auth` config.
+     *
+     * @param  array{guard?: string, user_type?: string}  $auth
+     */
+    public function auth(array $auth): static
+    {
+        $this->auth = array_replace($this->auth, $auth);
+
+        return $this;
+    }
+
     /**
      * Declare a site on this panel.
      *
@@ -308,7 +325,7 @@ trait RegistersSites
         foreach ($keyed as $key => $config) {
             $config->scopes($this->collectScopes($config, $keyed));
 
-            $site = $config->toSite();
+            $site = $config->toSite($this->auth);
 
             app(SiteRegistry::class)->register($site);
 
