@@ -2,9 +2,5 @@
 
 namespace Wsmallnews\Support;
 
-use Wsmallnews\Support\Features\Sms\Smsable;
-
-class Support
-{
-    use Smsable;
-}
+/** Facade target of Facades\Support. Empty for now: the SMS trait is disabled (see Features/Sms/Smsable.php). */
+class Support {}

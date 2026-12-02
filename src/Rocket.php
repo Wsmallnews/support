@@ -12,13 +12,10 @@ use JsonSerializable;
  */
 class Rocket implements ArrayAccess, JsonSerializable
 {
-    /** Input data. */
     protected array $params = [];
 
-    /** Intermediate values. */
     protected array $radars = [];
 
-    /** Final results. */
     protected ?Collection $payloads = null;
 
     public function getParams(): array
@@ -26,35 +23,22 @@ class Rocket implements ArrayAccess, JsonSerializable
         return $this->params;
     }
 
-    /**
-     * Read an input parameter.
-     *
-     * @param  string  $name
-     * @param  mixed  $default
-     * @return mixed
-     */
-    public function getParam($name, $default = null)
+    public function getParam(string $name, mixed $default = null): mixed
     {
         return $this->params[$name] ?? $default;
     }
 
-    public function setParams(array $params): Rocket
+    public function setParams(array $params): static
     {
         $this->params = $params;
 
         return $this;
     }
 
-    public function mergeParams(array $params): Rocket
+    /** Dot notation is allowed, mirroring setRadar(). */
+    public function getRadar(string $key, mixed $default = null): mixed
     {
-        $this->params = array_merge($this->params, $params);
-
-        return $this;
-    }
-
-    public function getRadar($name, $default = null)
-    {
-        return $this->radars[$name] ?? $default;
+        return data_get($this->radars, $key) ?? $default;
     }
 
     public function getRadars(): array
@@ -62,45 +46,25 @@ class Rocket implements ArrayAccess, JsonSerializable
         return $this->radars;
     }
 
-    public function setRadars(array $radars): Rocket
-    {
-        $this->radars = $radars;
-
-        return $this;
-    }
-
-    public function setRadar($key, $value): Rocket
-    {
-        data_set($this->radars, $key, $value);
-
-        return $this;
-    }
-
     /**
-     * @deprecated 1.0.0 Merges a sub-array into one radar entry; scheduled for removal.
+     * Write one radar (dot notation allowed), or a batch of top-level radars.
      *
-     * @param  string  $field
+     * @param  string|array<string, mixed>  $key
      */
-    public function mergeRadarField(array $value, $field): Rocket
+    public function setRadar(string | array $key, mixed $value = null): static
     {
-        $current = $this->getRadar($field, []);
-        $value = array_merge($current, $value);
+        if (is_string($key)) {
+            data_set($this->radars, $key, $value);
 
-        $this->radars = array_merge($this->radars, [
-            $field => $value,
-        ]);
+            return $this;
+        }
+
+        $this->radars = array_merge($this->radars, $key);
 
         return $this;
     }
 
-    public function mergeRadars(array $radars): Rocket
-    {
-        $this->radars = array_merge($this->radars, $radars);
-
-        return $this;
-    }
-
-    public function getPayload($name, $default = null)
+    public function getPayload(string $name, mixed $default = null): mixed
     {
         return $this->payloads[$name] ?? $default;
     }
@@ -110,20 +74,15 @@ class Rocket implements ArrayAccess, JsonSerializable
         return $this->payloads;
     }
 
-    public function setPayloads(array $payloads): Rocket
+    public function setPayloads(array $payloads): static
     {
         $this->payloads = collect($payloads);
 
         return $this;
     }
 
-    /**
-     * Merge into the payload.
-     *
-     * @param  array  $payload
-     * @return $this
-     */
-    public function mergePayloads(array $payloads): Rocket
+    /** @param  array<string, mixed>  $payloads */
+    public function mergePayloads(array $payloads): static
     {
         $this->payloads = $this->payloads
             ? $this->payloads->merge($payloads)

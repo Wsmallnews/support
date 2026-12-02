@@ -144,7 +144,7 @@ class ScheduledTaskTable
     {
         return Filter::make('action')
             ->label(__('sn-support::scheduled_task.table.column.action'))
-            ->form([
+            ->schema([
                 TextInput::make('value')
                     ->label(__('sn-support::scheduled_task.table.filter.action_placeholder')),
             ])
