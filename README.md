@@ -47,7 +47,12 @@ All keys live in `config/sn-support.php`:
 | `models.composition` | `Models\Composition::class` | Swappable model class |
 | `models.page` | `Models\Page::class` | Swappable model class |
 | `tenant_model` | `null` | Tenant model; `null` disables tenancy |
-| `currency` | `CNY` | Site currency (ISO 4217), see [Money](#money) |
+| `currencies` | `['CNY', 'USD', 'EUR', 'JPY']` | Currency whitelist of this installation (ISO 4217 list, deliberately **no** default): validates what sites declare and defines the exchange-rate pairs. Every site must resolve its own base currency, see [Money](#money) |
+| `exchange.default` | `ecb` | Exchange-rate provider used by the sync command and the scheduler |
+| `exchange.providers.<name>.{timeout,retry,frequency}` | see file | Provider settings; `frequency` is a Laravel schedule method, optionally with arguments (`dailyAt:08:00`) |
+| `exchange.schedule` | `true` | Register the automatic sync with the scheduler |
+| `exchange.stale_hours` | `48` | Rates fetched longer ago are reported as stale |
+| `exchange.history_threshold` | `0.001` | Relative change below which no history row is written |
 | `action_components.table_record_actions.group` | `true` | Wrap record actions in an `ActionGroup` |
 | `action_components.table_record_actions.trigger` | `icon_button` | `icon_button`, `button` or `link` |
 | `action_components.table_record_actions.{icon,label,color,size,outlined,tooltip}` | `null` / `false` | Trigger appearance |
@@ -80,10 +85,10 @@ All keys live in `config/sn-support.php`:
 
 | Factory | Description |
 |---|---|
-| `FormComponents` | Upload, editor, content type group, enum toggles and order column inputs |
+| `FormComponents` | Upload, editor, content type group, enum toggles, order column and money inputs |
 | `FilterComponents` | Status, morph and date range filters |
 | `ActionComponents` | Delete, edit, toggle, switch and error-isolating bulk actions |
-| `ColumnComponents` | Content, model, relation and morph table columns |
+| `ColumnComponents` | Content, model, relation, morph and money table columns |
 
 Factories apply `config('sn-support.*')` defaults. When you use a factory, do not set disk, visibility or similar defaults by hand.
 
@@ -284,16 +289,23 @@ enum PostStatus: string implements HasColor, HasIcon, HasLabel
 use Wsmallnews\Support\Casts\CounterCast;
 use Wsmallnews\Support\Casts\ImplodeCast;
 use Wsmallnews\Support\Casts\MoneyCast;
+use Wsmallnews\Support\Casts\MoneyFieldsCast;
 
 protected $casts = [
     'counter' => CounterCast::class,               // missing keys read as 0
     'tags' => ImplodeCast::class,                  // comma separated string <-> array
-    'price' => MoneyCast::class . ':currency',     // binds the row's currency column
+    'price' => MoneyCast::class . ':currency',     // integer minor units <-> Money, bound to the row's currency column
+    'amount_fields' => MoneyFieldsCast::class . ':currency',   // JSON map of minor units <-> map of Money
 ];
 
 $post->counter->like_num;                          // 0
 $post->incrementJson('counter->like_num');
+$product->price;                                  // Money\Money in the row's currency
+$product->price = sn_money()->fromDecimal('9.99', 'USD');   // stores 999 and writes currency = USD
+$order->amount_fields['shipping'];                // Money in the order currency
 ```
+
+`MoneyCast` reads strictly (the column must hold integer minor units) and writes `Money` objects or integers; decimal strings and floats are rejected — form input goes through `FormComponents::money()`, which converts it to a `Money` first.
 
 ### Rocket
 
@@ -530,25 +542,112 @@ CompositionRegistry::registerPurposes('sn-cms', [
 
 ### Money
 
-Store money as **integer minor units** in the database, never as floats.
+Store money as **integer minor units** in the database, never as floats. Every value in code is a `Money\Money` ([moneyphp/money](https://github.com/moneyphp/money)); `sn_money()` returns the `MoneyManager` that builds, calculates, converts and formats them.
 
-- `sn_money()` returns the `MoneyManager`: `money()`, `minor()`, `decimal()`, `add()`, `subtract()`, `multiply()`, `sum()`, `allocate()`, `format()`, `formatParts()`, `symbol()`, `jsonFields()`, `jsonSum()`, `jsonFormat()`.
-- Scalar input is read as **decimal major units**; `int` input is read as **minor units**. Never pass a float result of your own arithmetic — go through the manager.
-- Split amounts with `allocate()`; it distributes the remainder so the total is preserved.
-- Currency resolution: `config('app.currency')` → `sn-support.currency` → `CNY`.
-- `MoneyCast::class . ':currency'` binds a per-row currency column; plain `MoneyCast::class` always uses the site currency.
-
-- `sn_money()->exchangeRate('USD', 'CNY')` returns the rate as a string (the forward pair, else the reciprocal of the reverse pair) and throws `SupportException` when neither direction is known; `sn_money()->convertMinor(1000, 'USD', 'CNY', rounding: 'up')` converts minor units and rounds once.
-- Rates live in `sn_exchange_rates` (panel page System › Exchange Rates), with `sn-support.exchange_rates` as a static fallback; bind another `ExchangeRateResolver` to use an external API.
+- **Construction**: `fromMinor(1000, 'USD')` (int = minor units), `fromDecimal('10.00', 'USD')` (user input, extra digits rounded half up), `of(Money|int)`. Scalars are never guessed: a decimal string passed to `of()` is an error.
+- **Reading**: `minor($money)` (int), `decimal($money)` (`"12.34"`), `defaultCurrency()`, `minorUnit('JPY')` (ISO 4217 digits; unknown codes throw `InvalidCurrencyException`).
+- **Arithmetic**: `add()`, `subtract()`, `sum()`, `multiply($money, 3 | '0.85', rounding)` (integer quantity or decimal ratio, rounded once), `allocate($money, [1, 1, 1])` (remainder distribution, the total is preserved), `isNegative()`, `isZero()`, `isPositive()`, `equals()`, `greaterThan()`, `lessThan()`. Mixed currencies throw `SupportException`.
+- **Conversion**: `exchangeRate('USD', 'CNY')` returns the rate as a string (the forward pair, else the reciprocal of the reverse pair) and throws `SupportException` when neither direction is known; `convert($money, 'CNY', rounding: 'up', rate: $snapshot)` returns a `Money` in the target currency, `convertMinor()` the minor units. Rounding happens once at the end; pass a snapshotted `rate` to avoid reading the live table.
+- **Display**: `format($money)` (symbol + grouped amount), `formatParts($money)` (`['symbol' => '¥', 'amount' => '1,234.56']`), `symbol('USD')`. The currency decides the decimal digits (JPY 0, KWD 3). Formatted strings never go back into the database.
+- Currency resolution: **currency always belongs to a site**, never to the installation. `sn-support.currencies` is a plain whitelist list (`['CNY', 'USD', 'EUR', 'JPY']`) with no default — it validates what a site declares and defines the exchange-rate pairs only. A site's currencies come as one whole block from its own `options.currencies`, else its module's `options.currencies`: `['default' => 'USD', 'enabled' => ['USD', 'JPY']]`. `default` is mandatory (a site that declares none fails at registration, there is no global fallback); `enabled` may be omitted and then falls back to the whitelist; both must stay inside the whitelist and `default` must be among `enabled`. Without a bound site, `sn_money()->defaultCurrency()` throws `InvalidSiteException` instead of borrowing another currency.
+- `CurrencyResolver` (scoped) also exposes `enabled()`, `isSupported()`, `assertSupported()`, `forSite($site)` and `forScope($scopeType, $scopeId)` (the base currency of the site owning a row's data space, for code without a request context); `CurrencyResolver::normalizeSite($block, $source)` validates a block.
+- `MoneyCast::class . ':currency'` binds a per-row currency column; a plain `MoneyCast::class`, or an empty bound column, uses the row's own site (via its `scope_type` / `scope_id`), and only a row outside every site falls back to the current context. `MoneyFieldsCast` does the same for a JSON map of amounts (`amount_fields`).
 
 ```php
-sn_money()->format(1999);                              // ￥19.99
-sn_money()->minor('19.99');                            // 1999
-sn_money()->allocate(10000, [1, 1, 1]);                // [3334, 3333, 3333]
-sn_money()->jsonSum(['shipping' => 500, 'tax' => 120]);
+$price = sn_money()->fromDecimal('19.99', 'USD');     // Money USD 1999
+$tax = sn_money()->multiply($price, '0.1');           // Money USD 200
+$total = sn_money()->add($price, $tax);               // Money USD 2199
+sn_money()->format($total);                           // $21.99
+sn_money()->formatParts(sn_money()->fromMinor(1234, 'JPY'));  // ['¥', '1,234']
+sn_money()->convert($total, 'CNY');                   // Money CNY, rounded half up
 ```
 
-`Features\Currency` and `sn_currency()` are deprecated; `MoneyManager` replaces them.
+#### Currency-specific prices (`sn_prices`)
+
+Every priced model's own price columns hold **the site default currency** amount, without a currency column. A different price for one currency is a **specific price**: a row in `sn_prices` (`priceable_type`, `priceable_id`, `currency`, `field`, `amount`, unique over the four) that overrides one field of one owner in one currency. Add a price field by naming it; the table does not change. Models use the `HasPrices` trait: variants, extra options, coupon face values, freight. Deleting the owner deletes its rows (polymorphic relations do not cascade; a soft-deleted owner keeps them until it is force-deleted).
+
+```php
+$variant->setSpecifics('USD', [                      // one currency, many fields
+    'price' => sn_money()->fromDecimal('68', 'USD'),
+    'original_price' => sn_money()->fromDecimal('88', 'USD'),
+]);
+$variant->setSpecific('USD', 'member_price', sn_money()->fromMinor(5000, 'USD'));
+$variant->specific('USD', 'price');                  // Money or null (priced by conversion)
+$variant->specifics('USD');                          // ["price" => Money, "original_price" => Money]
+$variant->forgetSpecific('USD', 'member_price');     // one field back to conversion
+$variant->forgetSpecific('USD');                     // every field of the currency
+```
+
+The trait knows **no field by name**: `price`, `original_price` or `member_price` are names the pricing package chose, so a caller always passes the field it means and the currency its amount is expressed in. An amount must be in the currency it is filed under, otherwise `SupportException`; `Price` normalises both codes and rejects a field that is not lower snake_case (`/^[a-z][a-z0-9_]{0,39}$/`).
+
+Resolution is per field: a field without a row is converted from its base column (a null base column means the currency has no value either); a specific price without a specific strike-through price keeps the converted strike-through price. An empty input drops the row, so a converted reference price is never stored.
+
+`Pricer::quote($owner, $baseMoney, $currency, $field, $rounding)` quotes **one named amount** in one currency: the owner's specific row wins, otherwise the base amount is used as is or converted through the stored rate (fees round `half_up`, discounts `down`). The returned `FieldQuote` carries `amount`, the `rate` used, and whether it was `converted` / `specific` (`currency()` / `minor()` for convenience). `quoteMany($owner, ['price' => $base, ...], $currency)` quotes several fields sharing one rate lookup and throws when the bases are not in one currency. Pairing fields into a "price + strike-through price" object, fallback chains and order snapshots belong to the caller — support does not assume any field pair exists.
+
+```php
+$quote = app(Pricer::class)->quote($variant, $variant->price, 'USD', 'price');
+$quote->amount;    // Money USD
+$quote->rate;      // "0.14"
+$quote->specific;  // true when a sn_prices row supplied it
+```
+
+#### Currency pricing registry and panel page
+
+Packages register the models that take specific prices while they boot, and one generic panel page edits them all; nothing about currencies shows up in the package's own forms.
+
+```php
+use Wsmallnews\Support\Facades\PriceableRegistry;
+use Wsmallnews\Support\Features\Money\Pricing\{Priceable, PriceField, PriceGroup};
+
+PriceableRegistry::register(
+    Priceable::make(Product::class)                       // the subject listed on the page
+        ->label(fn (Product $product): string => $product->title)
+        ->query(fn ($query) => $query->whereHas('variants')->oldest('id'))
+        ->editQuery(fn ($query) => $query->with(['extraItems.extra']))
+        ->groups([
+            PriceGroup::make('variants', 'Variants', [      // rows of a relation
+                new PriceField('price', 'Price', column: 'price'),
+                new PriceField('original_price', 'Strike-through price', column: 'original_price'),
+            ])->rowLabel(fn (Variant $variant): string => $variant->product_spec_text),
+            PriceGroup::make('extraItems', 'Extra overrides', [
+                new PriceField('price', 'Override', column: 'price_override', base: fn (ExtraItem $item) => $item->price_override ?? $item->extra?->price),
+            ]),
+            PriceGroup::make(null, 'Cached prices', [        // the subject itself, hidden: conversion only
+                new PriceField('price', 'Price', column: 'price'),
+            ])->hidden(),
+        ]),
+);
+```
+
+- The list shows one row per subject with the currencies it prices specifically; the edit page picks a currency in the header and shows a table per group (row label, then one money input per field whose grey placeholder is the converted base amount). A group's `schema()` closure replaces its table with a custom layout.
+- Every subject gets a resource: extend `Wsmallnews\Support\Filament\Resources\CurrencyPricing\BaseCurrencyPricingResource` (plus `ListCurrencyPricing` / `EditCurrencyPricing` page subclasses that name it) and register it through the package's `ResourceBundle`, so each site has its own.
+- `CurrencyPricing::describe()` / `save()` are the services behind the page; `PriceableRegistry::for(Model::class)` returns a subject's definition and throws for a model nobody registered.
+
+#### Changing a site's default currency
+
+Bare amounts mean "site default currency", so changing that currency relabels every one of them. Nothing detects the change: pass the currency the amounts were stored in as `--from`, and the command converts them to the site's current default currency.
+
+```bash
+php artisan sn-support:change-base-currency --site=sn-shop:main --from=CNY   # or --all --from=CNY
+```
+
+The command converts the **registered base columns** (every `PriceField` that names a `column`) through the stored rate, over every scope and tenant of the site. `sn_prices` (already in their own currency), orders and the rate table are not touched; amounts written in code or in a site's options are not registered and must be reviewed by hand (the command says so). It is never run automatically, and it is **not idempotent** — there is no fingerprint, so run it once per change. A column that stores a site default currency amount must therefore be registered as a price field.
+
+#### Panel currency
+
+A panel carries no site context, so the currency of a money field or column comes from the page's own resource: `FormComponents::money()` and `ColumnComponents::moneyColumn()` resolve it through `PanelCurrency::of($livewire)` (the resource's registered site) when no `currency` is passed, and fall back to the context default only outside a resource page (console, plain Livewire, tests). Logic that is not a component — a filter converting its range, a manual comparison — passes the site currency explicitly (`CurrencyResolver::forSite($resource::getSite())`).
+
+#### Panel and frontend components
+
+- `FormComponents::money('price', currency: fn ($get) => $get('currency'))` — a text input where the staff types the real amount ("10" is 10 yuan), with the currency symbol as prefix and the currency's decimal digits enforced. The form state is a decimal string; the saved state is a `Money`.
+- `ColumnComponents::moneyColumn('price')` — a table column rendering symbol + grouped amount from a `Money` (or integer minor units); pass `currency:` when the row is not in the site default currency.
+- `<x-sn-support::amount :amount="$money" />` — the emphasised frontend amount. It only accepts a `Money\Money`; anything else renders a dash, so a bare number can never be shown in the wrong currency.
+
+- Rates live in `sn_exchange_rates` (panel page System › Exchange Rates, one row per ordered pair). `php artisan sn-support:exchange-rate:sync` fetches the configured provider and stores every pair among `currencies.enabled`; the scheduler runs it at the provider's `frequency`. Every new rate value is appended to `sn_exchange_rate_histories`.
+- Providers: `ecb` (default) and `open_er_api` are built in; register others with `app(ExchangeRateProviderManager::class)->extend('name', fn (array $config) => new MyProvider($config))` and a matching `exchange.providers.name` block.
+- Rows created or edited in the panel are marked manual (`is_manual`) and are left alone by the sync; pass `--force` to overwrite them. `sn_money()->isExchangeRateStale()` reports whether the newest fetch is older than `exchange.stale_hours` — what to do about it is the caller's decision.
+- `exchangeRate()` and `convertMinor()` check both currencies against `currencies.enabled` (and ISO 4217) and throw `InvalidCurrencyException` for a misspelled or not enabled code; the same input converts the same way on every site, in the console and in queues. Whether a site offers a currency is the caller's rule: check it with `CurrencyResolver::assertSupported()` before converting.
+- Rates are read from `sn_exchange_rates` only; there is no second source to plug in. To set every rate yourself, set `exchange.schedule` to `false` and maintain the pairs on the panel page (or run the sync once and edit what you need).
 
 ### Scheduled tasks
 

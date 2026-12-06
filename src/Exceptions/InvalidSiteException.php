@@ -7,6 +7,12 @@ use InvalidArgumentException;
 /** Exception thrown when site registration or site usage is invalid. */
 class InvalidSiteException extends InvalidArgumentException
 {
+    /** No site is registered under the given id. */
+    public static function unknown(string $siteId): self
+    {
+        return new self("Site [{$siteId}] is not registered.");
+    }
+
     /** A site id (plugin + key) may only be registered once, across all panels. */
     public static function alreadyRegistered(string $siteId, string $panelId): self
     {

@@ -1,0 +1,29 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('sn_prices', function (Blueprint $table) {
+            $table->comment('专属价格: 归属对象在指定币种下某个价格字段的定价, 未设置的字段按汇率换算');
+            $table->engine = 'InnoDB';
+            $table->id();
+            $table->morphs('priceable');
+            $table->string('currency', 3)->comment('币种(ISO 4217)');
+            $table->string('field', 40)->comment('价格字段名, 如 price / original_price');
+            $table->unsignedBigInteger('amount')->comment('金额(最小货币单位整数)');
+            $table->timestamps();
+
+            $table->unique(['priceable_type', 'priceable_id', 'currency', 'field'], 'sn_prices_priceable_currency_field_unique');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('sn_prices');
+    }
+};

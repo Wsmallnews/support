@@ -4,6 +4,7 @@ namespace Wsmallnews\Support\Features\Site;
 
 use Wsmallnews\Support\Exceptions\InvalidScopeException;
 use Wsmallnews\Support\Exceptions\InvalidSiteException;
+use Wsmallnews\Support\Features\Money\CurrencyResolver;
 
 /**
  * Global registry of sites, keyed by "{pluginId}:{key}".
@@ -91,6 +92,27 @@ final class SiteRegistry
 
         if ($signature !== null) {
             $this->scopeables[$signature] = $id;
+
+            // Rows also live in a site's declared sub-scopes; index them so a row can resolve
+            // its own site (and therefore its currency) without any request context.
+            foreach ($site->getScopes() as $pair) {
+                $subSignature = "{$pair['scope_type']}:{$pair['scope_id']}";
+
+                if (isset($this->scopeables[$subSignature])) {
+                    throw InvalidSiteException::duplicateScopeable(
+                        $id,
+                        $this->scopeables[$subSignature],
+                        $pair['scope_type'],
+                        $pair['scope_id'],
+                    );
+                }
+
+                $this->scopeables[$subSignature] = $id;
+            }
+
+            // Money never falls back to a global currency: every site that owns a data space
+            // must resolve its base currency here, at boot, instead of on the first write.
+            CurrencyResolver::forSite($site);
         }
     }
 
@@ -179,6 +201,17 @@ final class SiteRegistry
         $this->addresses = [];
         $this->prefixes = [];
         $this->scopeables = [];
+    }
+
+    /**
+     * Site owning a data space pair, base scope or a declared sub-scope. Rows use it to
+     * resolve their own site (currency, locale) without relying on the request context.
+     */
+    public function siteOfScope(string $scopeType, int $scopeId): ?Site
+    {
+        $id = $this->scopeables["{$scopeType}:{$scopeId}"] ?? null;
+
+        return $id === null ? null : ($this->sites[$id] ?? null);
     }
 
     /** Frontend identity of a site: a null domain matches every host. */

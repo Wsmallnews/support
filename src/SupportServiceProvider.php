@@ -2,7 +2,6 @@
 
 namespace Wsmallnews\Support;
 
-use Cknow\Money\Money as CknowMoney;
 use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Assets\Asset;
 use Filament\Support\Assets\Css;
@@ -15,7 +14,6 @@ use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Number;
-use Illuminate\Support\Str;
 use Livewire\Livewire;
 use RalphJSmit\Livewire\Urls\Middleware\LivewireUrlsMiddleware;
 use Spatie\Activitylog\Support\Config as ActivitylogConfig;
@@ -23,14 +21,17 @@ use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 use Spatie\LaravelSettings\Events\SavingSettings;
 use Spatie\LaravelSettings\Models\SettingsProperty;
+use Wsmallnews\Support\Commands\ChangeBaseCurrencyCommand;
 use Wsmallnews\Support\Commands\RunScheduledTasksCommand;
 use Wsmallnews\Support\Commands\SupportInstallCommand;
+use Wsmallnews\Support\Commands\SyncExchangeRatesCommand;
 use Wsmallnews\Support\Features\Composition\CompositionRegistry;
-use Wsmallnews\Support\Features\Exchange\DbExchangeRateResolver;
-use Wsmallnews\Support\Features\Exchange\ExchangeRateResolver;
+use Wsmallnews\Support\Features\Exchange\ExchangeRateProviderManager;
 use Wsmallnews\Support\Features\Feed\FeedRegistry;
 use Wsmallnews\Support\Features\Modules\Module;
 use Wsmallnews\Support\Features\Modules\ModuleRegistry;
+use Wsmallnews\Support\Features\Money\CurrencyResolver;
+use Wsmallnews\Support\Features\Money\Pricing\PriceableRegistry;
 use Wsmallnews\Support\Features\Search\SearchRegistry;
 use Wsmallnews\Support\Features\Seo\Seo;
 use Wsmallnews\Support\Features\Seo\SeoRegistry;
@@ -77,8 +78,14 @@ class SupportServiceProvider extends PackageServiceProvider
         // Composition registry, keyed by module id
         $this->app->singleton(CompositionRegistry::class);
 
-        // Exchange rate source (replaceable: an external API binds its own resolver)
-        $this->app->bind(ExchangeRateResolver::class, DbExchangeRateResolver::class);
+        // Exchange rate providers: a startup registry (extend()) plus config-driven lookup
+        $this->app->singleton(ExchangeRateProviderManager::class);
+
+        // Request-scoped currencies of the current site's module (Octane-safe)
+        $this->app->scoped(CurrencyResolver::class);
+
+        // Priceable subjects registered by the packages that own them (filled while packages boot)
+        $this->app->singleton(PriceableRegistry::class);
 
         // Scheduled task registry
         $this->app->singleton(ScheduledTaskRegistry::class);
@@ -206,26 +213,12 @@ class SupportServiceProvider extends PackageServiceProvider
             classNamespace: 'Wsmallnews\Support\Livewire'
         );
 
-        // Align number and currency defaults: app.currency, then sn-support.currency, then CNY
-        $defaultCurrency = sn_money()->defaultCurrency();
+        // A misshapen currency list must fail at boot, not at the first conversion.
+        CurrencyResolver::assertSystemConfig();
+
+        // Grouped numbers (Number::format) follow the app locale. Money is always formatted with
+        // an explicit currency and locale through MoneyManager, so no global currency is set.
         Number::useLocale(config('app.locale'));
-        Number::useCurrency($defaultCurrency);
-        CknowMoney::setDefaultCurrency($defaultCurrency);
-
-        Number::macro('symbol', function (?string $in = null, ?string $locale = null) {
-            $in = $in ?: Number::defaultCurrency();
-            $locale = $locale ?? config('app.locale');
-
-            $formatCurrency = Number::currency(0, $in, $locale);
-
-            $symbol = Str::replaceMatches(
-                pattern: '/(?<=\W)\d+\.?\d*/u',
-                replace: '',
-                subject: $formatCurrency
-            );
-
-            return $symbol;
-        });
 
         // Register scheduled tasks; the frequency comes from sn-support.scheduler
         if (SupportUtils::getSchedulerConfig('enabled', true)) {
@@ -238,6 +231,21 @@ class SupportServiceProvider extends PackageServiceProvider
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($schedulerConfig) {
                 $task = $schedule->command('sn-support:run-scheduled-tasks');
                 ScheduleHelper::configure($task, $schedulerConfig);
+            });
+        }
+
+        // Exchange rate sync; the frequency belongs to the default provider's feed
+        if (SupportUtils::getExchangeConfig('schedule', true)) {
+            $provider = (string) SupportUtils::getExchangeConfig('default', 'ecb');
+            $exchangeConfig = [
+                'frequency' => SupportUtils::getExchangeConfig("providers.{$provider}.frequency", 'dailyAt:08:00'),
+                'without_overlapping' => true,
+                'overlapping_expire_minutes' => 10,
+            ];
+
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule) use ($exchangeConfig) {
+                $task = $schedule->command('sn-support:exchange-rate:sync');
+                ScheduleHelper::configure($task, $exchangeConfig);
             });
         }
     }
@@ -275,6 +283,8 @@ class SupportServiceProvider extends PackageServiceProvider
         return [
             SupportInstallCommand::class,
             RunScheduledTasksCommand::class,
+            SyncExchangeRatesCommand::class,
+            ChangeBaseCurrencyCommand::class,
         ];
     }
 
@@ -316,6 +326,8 @@ class SupportServiceProvider extends PackageServiceProvider
             'create_sn_compositions_table',
             'create_sn_pages_table',
             'create_sn_exchange_rates_table',
+            'create_sn_exchange_rate_histories_table',
+            'create_sn_prices_table',
             'add_teams_fields_to_activity_log_table',
         ];
     }

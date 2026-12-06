@@ -2,6 +2,8 @@
 
 namespace Wsmallnews\Support\Filament\Resources\Concerns\Pages;
 
+use Wsmallnews\Support\Features\Site\Site;
+
 /**
  * Forwards the scope declared on the resource to its pages (create / edit / list).
  *
@@ -33,5 +35,10 @@ trait ForwardsResourceScope
     public static function getRelatedScopeable(string $related): array
     {
         return static::getResource()::getRelatedScopeable($related);
+    }
+
+    public static function getSite(): ?Site
+    {
+        return static::getResource()::getSite();
     }
 }

@@ -38,6 +38,9 @@ return [
             'label' => '排序',
             'helper' => '留空自动分配到末尾',
         ],
+        'money' => [
+            'label' => '金额',
+        ],
         'table_repeater' => [
             'toggle_columns' => '列设置',
             'toggle_columns_tooltip' => '选择要显示的列',
@@ -72,6 +75,7 @@ return [
             'view_content' => '查看内容',
             'content_close' => '关闭',
             'model_deleted' => '已删除',
+            'money' => '金额',
         ],
     ],
     'morph_filter' => [

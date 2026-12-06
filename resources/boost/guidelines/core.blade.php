@@ -204,12 +204,18 @@ CmsPlugin::make()
 
 ### Money（金额）
 
-- 存储：数据库一律存**最小货币单位整数**（分），列 `unsignedBigInteger`；JSON 金额明细同样存整数分。
-- 输入：`int` = 分；`string|float` = 元（十进制主单位）；`Money` 对象原样透传。
-- 运算一律经 `sn_money()`（`MoneyManager`），**禁止**浮点运算后入库；分摊用 `allocate()`（余数分配，总额不丢分）。
-- 币种解析链：`config('app.currency')` → `sn-support.currency` → `CNY`；单据表用 `MoneyCast::class.':currency'` 绑定行内币种列。
-- 展示只走 `format()` / `symbol()` / `formatParts()`；符号与千分位禁止入库。
-- `Features\Currency` 与 `sn_currency()` 已废弃，不要在新代码里使用。
+- 存储：数据库一律存**最小货币单位整数**（分），列 `unsignedBigInteger`；JSON 金额明细（`amount_fields` 等）同样存整数分。
+- 代码里的金额一律是 `Money\Money`（moneyphp/money），经 `sn_money()`（`MoneyManager`）构造与运算：`fromMinor(int, $currency)`（分）、`fromDecimal('10.00', $currency)`（表单十进制，超出币种位数四舍五入）；**禁止**把字符串/浮点直接传给运算方法，`of()` 只接受 `Money|int`。
+- 运算：`add` / `subtract` / `sum`（同币种，混币种抛 `SupportException`）、`multiply($money, int|'0.85', $rounding)`（数量或比例，只取整一次）、`allocate()`（余数分配，总额不丢分）；**禁止**浮点运算后入库。
+- 币种来源：**只有站点**。安装级 `sn-support.currencies` 是纯白名单列表（没有 `default`），只做两件事：校验站点声明的币种、生成汇率同步的币对。站点币种块 `default` + `enabled`：站点 `options.currencies` 整块 > 所属模块 `options.currencies` 整块，`default` **必填**（站点/模块都没声明则启动失败，不做全局兜底），`enabled` 省略时回落白名单，两者都必须落在白名单内。业务包注册站点时在 `SiteRegistry::register()` 内即校验（`CurrencyResolver::forSite()`）。需要当前站点币种/列表用 `app(CurrencyResolver::class)->default()` / `enabled()` / `assertSupported()`，无站点即抛 `InvalidSiteException`，不要自己读配置拼链。
+- 转换器：单值列 `MoneyCast::class.':currency'` 绑定行内币种列（仅为**单据快照**表：订单、支付、退款）；没有绑定列的 `MoneyCast::class` 优先按行的数据空间（`scope_type`/`scope_id` → `CurrencyResolver::forScope()`）取站点默认币种，行不在任何站点内才用当前上下文（无上下文即抛错）。JSON 金额集合用 `MoneyFieldsCast::class.':currency'`。读出一律 `Money`；写入只接受 `Money` 或整数分，十进制字符串会抛异常——表单必须经 `FormComponents::money()` 先转 `Money`。
+- 定价表不带 `currency` 列：商品、规格、附加项、优惠券、运费等可编辑的定价对象，主表金额列一律是**站点默认币种**的裸金额（`sn_products.currency` / `sn_product_extras.currency` 已因此删除）；只有订单、支付、退款这类需要固化交易币种的单据才自带 `currency`。
+- 多币种定价：定价对象 use `HasPrices`，专属价存 `sn_prices`，一行 = 一个字段（`priceable` 多态 + `currency` + `field` + `amount`），主表价格列是站点默认币种的价格。**trait 只认「字段名 + 值」，不认识 `price` / `original_price` 等具体名字**，调用处必须显式传字段与币种：`setSpecific($currency, $field, Money)`、`setSpecifics($currency, [field => Money|null])`（null = 删行）、`specific($currency, $field)`、`forgetSpecific($currency, ?$field)`。金额币种必须等于行币种，否则抛 `SupportException`。按币种取价用单字段报价 `Pricer::quote($owner, $baseMoney, $currency, $field)`（专属价 > 同币种原价 > 按汇率换算一次，返回 `FieldQuote` 含 `amount`/`rate`/`converted`/`specific`），多字段用 `quoteMany()`；配对与回落链由调用方服务编排。字段级回落：某字段无专属价就按汇率换算，留空 = 删行，不保存换算参考价。定价对象之间默认互不回落（规格组合自己定价）。
+- 登记与后台页：需要专属价的模型由所属包在 `packageRegistered()` 用 `PriceableRegistry::register(Priceable::make(模型)::class)->label()->query()->groups([...]))` 登记（主体 → `PriceGroup` 价格组 → `PriceField(name, label, column, ?base)` 字段）；每个主体继承 `BaseCurrencyPricingResource` 建一个资源，随所属包的 Bundle 注册。业务包自己的表单和列表里不要出现币种切换。
+- 后台币种：面板没有站点上下文，`FormComponents::money()` / `ColumnComponents::moneyColumn()` 未显式传 `currency` 时经 `PanelCurrency::of($livewire)` 从页面资源的 `getSite()` 取站点币种；不在资源页时退回上下文默认，而此时没有站点会直接抛错（不再借用系统币种）。非组件逻辑（区间筛选、手工比较）自己显式取 `CurrencyResolver::forSite($resource::getSite())`。
+- 站点默认币种变更：不做自动检测/拦截（无缓存指纹、无中间件、无启动期校验）；只保留手动命令 `sn-support:change-base-currency --site=ID|--all --from=旧币种`，只换算经 `PriceField::column` 登记的列，**不幂等**（没有指纹，重复执行会重复换算）。**凡是裸存站点默认币种金额的列都必须登记**，否则换算命令不会处理。
+- 汇率：表 `sn_exchange_rates`（每个有序币对一行）是汇率的唯一来源，`sn-support:exchange-rate:sync` 按来源抓取并维护 `currencies.enabled` 之间的全部币对，每次新值追加到 `sn_exchange_rate_histories`；后台手工维护的行（`is_manual`）同步不覆盖。查不到汇率抛 `SupportException`，没有静态配置兜底；抓取来源经 `ExchangeRateProviderManager::extend()` 注册。读取不可替换：业务包不要绕过这张表自带汇率来源。`exchangeRate()` / `convertMinor()` / `convert()` 只按系统启用货币 `currencies.enabled` 校验货币代码（不通过抛 `InvalidCurrencyException`）；站点是否开放某个货币由调用方先用 `CurrencyResolver::assertSupported()` 校验。换算结果落库时把用到的汇率一起快照，回退按快照算。
+- 展示只走 `format($money)` / `symbol()` / `formatParts($money)`，全部只接受 `Money`；符号与千分位禁止入库。后台表单用 `FormComponents::money()`（真实金额输入 + 币种符号前缀），表格用 `ColumnComponents::moneyColumn()`，前台强调金额用 `<x-sn-support::amount>`（只接受 `Money`）。
 
 ### Livewire 基础设施
 

@@ -91,6 +91,24 @@ class Utils
         return self::getModel('page');
     }
 
+    /** Get the exchange rate model class. */
+    public static function getExchangeRateModel(): string
+    {
+        return self::getModel('exchange_rate');
+    }
+
+    /** Get the exchange rate history model class. */
+    public static function getExchangeRateHistoryModel(): string
+    {
+        return self::getModel('exchange_rate_history');
+    }
+
+    /** Get the price model class. */
+    public static function getPriceModel(): string
+    {
+        return self::getModel('price');
+    }
+
     /**
      * Get scheduler configuration value.
      *
@@ -158,5 +176,17 @@ class Utils
     public static function getFilesystemDisk(): ?string
     {
         return self::getConfig('filesystem_disk') ?: config('filament.default_filesystem_disk');
+    }
+
+    /** Get currency configuration (dot notation under "currencies"). */
+    public static function getCurrencyConfig(?string $name = null, mixed $default = null): mixed
+    {
+        return self::getConfig('currencies' . ($name ? '.' . $name : ''), $default);
+    }
+
+    /** Get exchange-rate configuration (dot notation under "exchange"). */
+    public static function getExchangeConfig(?string $name = null, mixed $default = null): mixed
+    {
+        return self::getConfig('exchange' . ($name ? '.' . $name : ''), $default);
     }
 }

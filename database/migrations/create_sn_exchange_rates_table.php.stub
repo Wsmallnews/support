@@ -15,6 +15,10 @@ return new class extends Migration
             $table->string('source_currency', 3)->comment('源币种(ISO 4217)');
             $table->string('target_currency', 3)->comment('目标币种(ISO 4217)');
             $table->decimal('rate', 24, 10)->comment('1 源币种主单位 = rate 目标币种主单位');
+            $table->string('provider', 32)->default('manual')->comment('来源:ecb/open_er_api/manual 等');
+            $table->timestamp('effective_at')->nullable()->comment('汇率来源公布的生效时间');
+            $table->timestamp('fetched_at')->nullable()->comment('最近一次成功抓取时间');
+            $table->boolean('is_manual')->default(false)->comment('手工维护:自动同步不覆盖');
             $table->timestamps();
 
             $table->unique(['source_currency', 'target_currency'], 'sn_exchange_rates_pair_unique');

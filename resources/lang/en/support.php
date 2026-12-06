@@ -38,6 +38,9 @@ return [
             'label' => 'Order',
             'helper' => 'Leave blank to assign to the end automatically',
         ],
+        'money' => [
+            'label' => 'Amount',
+        ],
         'table_repeater' => [
             'toggle_columns' => 'Columns',
             'toggle_columns_tooltip' => 'Choose the columns to show',
@@ -72,6 +75,7 @@ return [
             'view_content' => 'View Content',
             'content_close' => 'Close',
             'model_deleted' => 'Deleted',
+            'money' => 'Amount',
         ],
     ],
     'morph_filter' => [

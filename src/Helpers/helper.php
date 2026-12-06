@@ -15,7 +15,6 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Wsmallnews\Support\Exceptions\InvalidSiteException;
-use Wsmallnews\Support\Features\Currency;
 use Wsmallnews\Support\Features\Money\MoneyManager;
 use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Support\Utils;
@@ -80,21 +79,9 @@ if (! function_exists('db_listen')) {
     }
 }
 
-if (! function_exists('sn_currency')) {
-    /**
-     * @deprecated Use sn_money() (MoneyManager) instead.
-     *
-     * @return Currency
-     */
-    function sn_currency()
-    {
-        return app(Currency::class);
-    }
-}
-
 if (! function_exists('sn_money')) {
     /**
-     * The money manager: arithmetic, allocation and formatting.
+     * The money manager: construction, arithmetic, allocation, conversion and formatting.
      *
      * @return MoneyManager
      */

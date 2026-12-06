@@ -23,6 +23,9 @@ return [
         'scheduled_task' => Models\ScheduledTask::class,
         'composition' => Models\Composition::class,
         'page' => Models\Page::class,
+        'exchange_rate' => Models\ExchangeRate::class,
+        'exchange_rate_history' => Models\ExchangeRateHistory::class,
+        'price' => Models\Price::class,
     ],
 
     /*
@@ -43,30 +46,68 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Default Currency
+    | Currencies
     |--------------------------------------------------------------------------
     |
-    | Site default currency (ISO 4217) for money display, MoneyCast fallback
-    | and money package defaults. If the consumer app sets config('app.currency'),
-    | that value takes priority over this one.
+    | The currency whitelist of this installation (ISO 4217). It only has two
+    | jobs: validating what a site declares, and defining the pairs the
+    | exchange-rate sync maintains.
+    |
+    | There is deliberately no `default` here: the base currency of money is a
+    | property of a site, never of the installation. Every site must resolve a
+    | `currencies.default` (its own options, or its module's options) and may
+    | narrow `enabled`; both must stay inside this list. A site without a
+    | default fails at boot instead of silently falling back to some global
+    | currency.
     |
     */
 
-    'currency' => 'CNY',
+    'currencies' => ['CNY', 'USD', 'EUR', 'JPY'],
 
     /*
     |--------------------------------------------------------------------------
     | Exchange Rates
     |--------------------------------------------------------------------------
     |
-    | Static fallback rates between currencies, keyed "SOURCE:TARGET":
-    | 'USD:CNY' => '7.2' means 1 USD = 7.2 CNY. The sn_exchange_rates table takes
-    | priority; bind another ExchangeRateResolver to use an external API.
+    | `sn_exchange_rates` holds the current rate of each currency pair and is the only
+    | place rates are read from; this section only decides where fresh rates come
+    | from and how they are kept. To set every rate by hand instead, turn
+    | `schedule` off and maintain the pairs on the panel page.
+    |
+    | `default` names the provider used by the sync command and the scheduler.
+    | Each provider carries its own `frequency` (a Laravel schedule method,
+    | optionally with arguments such as `dailyAt:08:00`) because refresh
+    | cadence belongs to the source, not to the application. Register further
+    | providers with ExchangeRateProviderManager::extend().
+    |
+    | A pair last fetched more than `stale_hours` ago is reported as stale;
+    | a relative change below `history_threshold` does not write a history row.
     |
     */
 
-    'exchange_rates' => [
-        //
+    'exchange' => [
+        'default' => 'ecb',
+
+        'providers' => [
+            'ecb' => [
+                'timeout' => 15,
+                'retry' => 2,
+                'frequency' => 'dailyAt:08:00',
+            ],
+
+            'open_er_api' => [
+                'timeout' => 15,
+                'retry' => 2,
+                'frequency' => 'dailyAt:08:00',
+            ],
+        ],
+
+        /** Register the automatic sync with the scheduler. Off = rates are maintained by hand. */
+        'schedule' => true,
+
+        'stale_hours' => 48,
+
+        'history_threshold' => '0.001',
     ],
 
     /*

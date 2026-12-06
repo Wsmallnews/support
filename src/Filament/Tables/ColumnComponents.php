@@ -7,14 +7,45 @@ use Filament\Actions\Action;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Illuminate\Support\HtmlString;
+use Livewire\Component;
+use Money\Money;
 use Wsmallnews\Support\Contracts\HasSnIdentifiable;
 use Wsmallnews\Support\Enums\ContentType;
+use Wsmallnews\Support\Features\Money\PanelCurrency;
 use Wsmallnews\Support\Helpers\FilamentModelHelper;
 
 use function Filament\Support\generate_href_html;
 
 class ColumnComponents
 {
+    /**
+     * Money column for a MoneyCast field: symbol plus grouped real amount ("¥1,234.56").
+     * Money state is formatted as is; integer state is read as minor units in `$currency`.
+     *
+     * @param  string  $name  Column name
+     * @param  string | Closure | null  $currency  ISO code, or a closure such as fn ($record) => $record->currency
+     * @param  string | null  $label  Column label, defaults to the translation
+     */
+    public static function moneyColumn(string $name, string | Closure | null $currency = null, ?string $label = null): TextColumn
+    {
+        return TextColumn::make($name)
+            ->label($label ?? __('sn-support::support.table.column.money'))
+            ->formatStateUsing(function ($state, TextColumn $column) use ($currency): ?string {
+                $code = $column->evaluate($currency)
+                    ?? $column->evaluate(fn (?Component $livewire = null): ?string => PanelCurrency::of($livewire))
+                    ?? sn_money()->defaultCurrency();
+
+                if ($state instanceof Money) {
+                    return sn_money()->format($state);
+                }
+
+                return is_numeric($state) ? sn_money()->format(sn_money()->fromMinor((int) $state, $code)) : null;
+            })
+            ->placeholder('—')
+            ->sortable()
+            ->toggleable();
+    }
+
     public static function contentColumn(
         string $name,
         string $label,
