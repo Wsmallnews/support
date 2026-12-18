@@ -31,6 +31,33 @@ class InvalidSiteException extends InvalidArgumentException
         );
     }
 
+    /** One plugin may expose one frontend per site. */
+    public static function duplicateFrontend(string $uid, string $siteKey): self
+    {
+        return new self(
+            "Frontend [{$uid}] is already registered on site [{$siteKey}]. "
+            . 'A plugin may expose only one frontend per site.'
+        );
+    }
+
+    /** Two frontends, from any plugin, must not claim the same domain + prefix. */
+    public static function duplicateFrontendAddress(string $uid, string $otherUid, string $address): self
+    {
+        return new self(
+            "Frontend [{$uid}] uses the same address [{$address}] as frontend [{$otherUid}]. "
+            . 'Give each frontend its own domain/prefix.'
+        );
+    }
+
+    /** A frontend must point at a registered site. */
+    public static function unknownFrontendSite(string $uid, string $siteKey): self
+    {
+        return new self(
+            "Frontend [{$uid}] points at site [{$siteKey}], which is not registered. "
+            . 'Frontends are declared on the panel they serve, so the site is derived from that panel.'
+        );
+    }
+
     /**
      * A wildcard domain shadows any explicit domain sharing its prefix: both
      * route groups match the same URLs and registration order silently decides
@@ -93,7 +120,7 @@ class InvalidSiteException extends InvalidArgumentException
     public static function tenantModelMismatch(string $panelId, string $panelModel, string $configModel): self
     {
         return new self(
-            "Panel [{$panelId}] uses tenant model [{$panelModel}] but sn-support.tenant_model is [{$configModel}]. "
+            "Panel [{$panelId}] uses tenant model [{$panelModel}] but sn.support.tenant_model is [{$configModel}]. "
             . 'Two different models mean two different tenants: point both at the same class.'
         );
     }
@@ -126,15 +153,6 @@ class InvalidSiteException extends InvalidArgumentException
         );
     }
 
-    /** Two non-aggregate sites, in any plugin, must not share one data space. */
-    public static function duplicateScopeable(string $siteId, string $otherSiteId, string $scopeType, int $scopeId): self
-    {
-        return new self(
-            "Sites [{$siteId}] and [{$otherSiteId}] declare the same scopeable [{$scopeType}:{$scopeId}]. "
-            . 'Give each site its own scope, or use an aggregate site to read across sites.'
-        );
-    }
-
     /** Multi-instance registrations need one explicit key per extra instance. */
     public static function missingInstanceKey(string $siteId, string $class): self
     {
@@ -145,11 +163,11 @@ class InvalidSiteException extends InvalidArgumentException
     }
 
     /** Every extra instance must name its partition. */
-    public static function missingInstanceScopeSuffix(string $siteId, string $class): self
+    public static function missingInstancePartition(string $siteId, string $class): self
     {
         return new self(
             "Component [{$class}] is registered more than once on site [{$siteId}] and more than one instance "
-            . "omits 'scope_suffix'. Every additional instance must declare its own sub-scope."
+            . "omits 'partition'. Every additional instance must declare its own sub-scope."
         );
     }
 

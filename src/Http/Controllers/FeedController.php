@@ -11,9 +11,9 @@ use Wsmallnews\Support\Features\Site\SiteRegistry;
 /**
  * Module feed endpoints ({prefix}/feed and {prefix}/feed/{name}).
  *
- * Routes are registered by Feed::routes() with the feed_site default. The site is
- * asserted against the resolved context, so a route reused outside its site fails
- * loudly instead of serving an empty feed; the module is derived from the site.
+ * Routes are registered by Feed::routes() with the feed_site and feed_module
+ * defaults. The site is asserted against the resolved context, so a route reused
+ * outside its site fails loudly instead of serving an empty feed.
  */
 class FeedController
 {
@@ -43,11 +43,13 @@ class FeedController
             abort(404);
         }
 
-        if ($name !== null && Feed::getFeed($name, $site) === null) {
+        $module = (string) $route->parameter('feed_module');
+
+        if ($module === '' || ($name !== null && Feed::getFeed($module, $site, $name) === null)) {
             abort(404);
         }
 
-        return $this->response(Feed::render($site, $name)->toHtml());
+        return $this->response(Feed::render($module, $site, $name)->toHtml());
     }
 
     protected function response(string $xml): Response

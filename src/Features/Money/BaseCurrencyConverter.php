@@ -26,17 +26,17 @@ class BaseCurrencyConverter
         protected SiteContext $siteContext,
     ) {}
 
-    /** Number of rows changed, over every scope (base partition and sub-partitions) and tenant of the site. */
+    /** Number of rows changed, over every data space (main partition and sub-partitions) and tenant of the site. */
     public function convert(Site $site, string $from, string $to): int
     {
         $rate = $from === $to ? '1' : $this->money->exchangeRate($from, $to);
         $count = 0;
 
         foreach ($this->tenantsOf($site) as $tenant) {
-            foreach ($this->scopeablesOf($site) as $scopeable) {
+            foreach ($this->dataSpacesOf($site) as $dataSpace) {
                 $count += $this->siteContext->run(
                     $site,
-                    fn (): int => $this->convertScopeable($scopeable, $from, $to, $rate),
+                    fn (): int => $this->convertDataSpace($dataSpace, $from, $to, $rate),
                     $tenant,
                 );
             }
@@ -48,7 +48,7 @@ class BaseCurrencyConverter
     /** @var array<string, bool> table => has a team_id column (the tenant axis is optional per table) */
     protected array $tenantTables = [];
 
-    protected function convertScopeable(array $scopeable, string $from, string $to, string $rate): int
+    protected function convertDataSpace(array $dataSpace, string $from, string $to, string $rate): int
     {
         $count = 0;
 
@@ -56,7 +56,7 @@ class BaseCurrencyConverter
             $model = $priceable->model::query()->getModel();
 
             $priceable->model::query()
-                ->forScopeable($scopeable, withTenant: $this->hasTenantColumn($model))
+                ->forSite($dataSpace['site'], $dataSpace['partition'], withTenant: $this->hasTenantColumn($model))
                 ->orderBy($model->getKeyName())
                 ->chunkById(200, function ($subjects) use ($priceable, $from, $to, $rate, &$count): void {
                     foreach ($subjects as $subject) {
@@ -112,14 +112,40 @@ class BaseCurrencyConverter
         return $count;
     }
 
-    /** Base partition and every registered sub-partition of the site. */
-    protected function scopeablesOf(Site $site): array
+    /**
+     * Site + every partition any registered priced table actually uses. Partitions
+     * are free-form labels, so the rows themselves are the registry: the main
+     * partition always participates, and each distinct value found on a table
+     * adds one pass.
+     *
+     * @return list<array{site: string, partition: string}>
+     */
+    protected function dataSpacesOf(Site $site): array
     {
-        return collect([$site->scopeable(), ...$site->getScopes()])
-            ->filter()
-            ->unique(fn (?array $scopeable): string => $scopeable['scope_type'] . '|' . $scopeable['scope_id'])
-            ->values()
-            ->all();
+        $partitions = ['main' => true];
+
+        foreach ($this->registry->all() as $priceable) {
+            $model = $priceable->model::query()->getModel();
+
+            try {
+                $model->newQuery()
+                    ->where('site', $site->key)
+                    ->distinct()
+                    ->pluck('partition')
+                    ->each(static function ($partition) use (&$partitions): void {
+                        if (filled($partition)) {
+                            $partitions[(string) $partition] = true;
+                        }
+                    });
+            } catch (\Throwable) {
+                // The table keeps no site axis of its own; the subject table carries it.
+            }
+        }
+
+        return array_map(
+            static fn (string $partition): array => ['site' => $site->key, 'partition' => $partition],
+            array_keys($partitions),
+        );
     }
 
     /** Tenants of a Tenant-mode site (narrowed by its tenant type); one null pass otherwise. */

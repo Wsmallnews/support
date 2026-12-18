@@ -35,7 +35,7 @@ class PageForm
                     ->required()
                     ->maxLength(100)
                     ->scopedUnique(modifyQueryUsing: function (Builder $query, Component $livewire): Builder {
-                        return $query->forScopeable($livewire::getScopeable());
+                        return $query->siteContext($livewire::getPartition());
                     })
                     ->helperText(__('sn-support::page.form.slug_helper')),
 
@@ -47,11 +47,11 @@ class PageForm
                 Forms\Components\Select::make('composition_id')->label(__('sn-support::page.form.composition'))
                     ->options(function (Component $livewire): array {
                         // Compositions live in their own data space: a resource maps
-                        // the 'composition' key to a sub-scope, otherwise the site's
-                        // base scope applies.
+                        // the 'composition' key to a partition, otherwise the site's
+                        // main partition applies.
                         return SupportUtils::getCompositionModel()::query()
                             ->published()
-                            ->forScopeable($livewire::getRelatedScopeable('composition'))
+                            ->siteContext($livewire::getRelatedPartition('composition'))
                             ->whereNull('purpose')
                             ->orderBy('order_column')
                             ->pluck('title', 'id')
@@ -62,6 +62,7 @@ class PageForm
                     ->getOptionLabelUsing(fn ($value): ?string => SupportUtils::getCompositionModel()::query()
                         ->withTrashed()
                         ->whereKey($value)
+                        ->siteContext()
                         ->value('title'))
                     ->rules(fn (Component $livewire): Closure => function (string $attribute, mixed $value, Closure $fail) use ($livewire): void {
                         if (blank($value)) {
@@ -72,7 +73,7 @@ class PageForm
                         $exists = SupportUtils::getCompositionModel()::query()
                             ->whereKey($value)
                             ->whereNull('purpose')
-                            ->forScopeable($livewire::getRelatedScopeable('composition'))
+                            ->siteContext($livewire::getRelatedPartition('composition'))
                             ->exists();
 
                         if (! $exists) {

@@ -3,17 +3,15 @@
 namespace Wsmallnews\Support\Filament\Widgets;
 
 use Filament\Widgets\Widget;
-use Wsmallnews\Support\Filament\Widgets\Concerns\ResolvesSite;
+use Wsmallnews\Support\Filament\Widgets\Concerns\ResolvesWidgetModule;
 
 /**
- * Base for Filament widgets that need the site their page was registered for.
+ * Base for Filament widgets that render inside a panel.
  *
- * Widgets have no site context of their own: the rendering page/resource passes
- * `siteId` via Widget::make(['siteId' => ...]). Widgets that already extend
- * another base (e.g. cms navigation over nestedset) use ResolvesSite directly
- * instead of this class.
+ * The panel binds its site in `SiteContext`; only the owning module is passed
+ * in, because a panel request has no frontend context.
  */
 abstract class Base extends Widget
 {
-    use ResolvesSite;
+    use ResolvesWidgetModule;
 }

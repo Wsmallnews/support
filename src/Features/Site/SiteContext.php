@@ -7,24 +7,21 @@ use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
-use Wsmallnews\Support\Exceptions\InvalidScopeException;
 use Wsmallnews\Support\Exceptions\InvalidSiteException;
 
 /**
- * Request-scoped site context, written by the ResolveSite middleware or by
- * {@see self::run()} in console/queue jobs.
+ * Request-scoped site context.
  *
- * Components and services read the effective scopeable / mode from here instead
- * of resolving static config themselves. Bound as a scoped singleton, so it is
- * reset per request (Octane-safe).
+ * Inside a panel the site is always bound (the panel is the site) and there is
+ * no request frontend; the panel's owning module and URL frontend are available
+ * separately. On the frontend the middleware binds both the site and the
+ * matching frontend entry. Console/queue code passes an explicit site through
+ * run() — nothing is ever guessed from a scope column.
  */
 final class SiteContext
 {
     /**
      * How each auth user type becomes the current identity (member, user, store, ...).
-     *
-     * Support cannot depend on those modules, so every module registers its own
-     * resolver; the site's `authUserType` picks one at read time.
      *
      * @var array<string, Closure(Site, string): ?Model>
      */
@@ -32,60 +29,102 @@ final class SiteContext
 
     private ?Site $site = null;
 
+    private ?Frontend $frontend = null;
+
     private ?Model $tenant = null;
 
-    /** @var array{scope_type: string, scope_id: int}|array{} */
-    private array $scopeable = [];
-
-    /** Identity override for this request (previews, tests); null means "resolve lazily". */
     private ?Model $authUser = null;
 
     private bool $authUserResolved = false;
 
-    /** Register the resolver of one auth user type; later registrations replace earlier ones. */
+    private bool $panel = false;
+
+    private ?string $panelModule = null;
+
+    private ?Frontend $panelFrontend = null;
+
     public static function registerAuthUser(string $type, Closure $resolver): void
     {
         self::$authUserResolvers[$type] = $resolver;
     }
 
-    public function set(Site $site, ?Model $tenant = null, array $scopeable = []): void
+    public function set(Site $site, ?Frontend $frontend = null, ?Model $tenant = null): void
     {
         $this->site = $site;
-
-        // The site mode decides whether a tenant participates at all: Platform and
-        // Aggregate sites must never carry one, whatever the caller passes.
+        $this->frontend = $frontend;
         $this->tenant = $site->mode->isTenant() ? $tenant : null;
 
-        $this->scopeable = $scopeable ?: ($site->scopeable() ?? app(SiteRegistry::class)->scopeableFor($site));
+        $this->panel = false;
+        $this->panelModule = null;
+        $this->panelFrontend = null;
 
-        // A different site means a different identity; drop the previous resolution.
-        $this->authUser = null;
-        $this->authUserResolved = false;
-    }
-
-    public function reset(): void
-    {
-        $this->site = null;
-        $this->tenant = null;
-        $this->scopeable = [];
         $this->authUser = null;
         $this->authUserResolved = false;
     }
 
     /**
-     * Run a callback with the given site bound, restoring the previous context
-     * afterwards (including on failure). Safe to nest.
+     * Bind a panel request: the site is still the data space, but the request is
+     * not a frontend. The panel module (and the frontend its URLs should use) is
+     * tracked separately so frontend() keeps its frontend-only meaning.
      */
-    public function run(Site $site, callable $callback, ?Model $tenant = null): mixed
+    public function setPanel(Site $site, ?Model $tenant = null, ?string $panelModule = null): void
     {
-        $previous = [$this->site, $this->tenant, $this->scopeable, $this->authUser, $this->authUserResolved];
+        $this->set($site, null, $tenant);
 
-        $this->set($site, $tenant);
+        $this->panel = true;
+        $this->panelModule = $panelModule;
+        $this->panelFrontend = $panelModule === null ? null : $site->frontend($panelModule);
+    }
+
+    /** Bind a site by key, resolving its tenant through the current panel. */
+    public function setKey(string $siteKey, ?Frontend $frontend = null, ?Model $tenant = null): void
+    {
+        $this->set(app(SiteRegistry::class)->require($siteKey), $frontend, $tenant);
+    }
+
+    public function reset(): void
+    {
+        $this->site = null;
+        $this->frontend = null;
+        $this->tenant = null;
+        $this->panel = false;
+        $this->panelModule = null;
+        $this->panelFrontend = null;
+        $this->authUser = null;
+        $this->authUserResolved = false;
+    }
+
+    /** Run a callback with the given site bound, restoring the previous context afterwards. */
+    public function run(Site | string $site, callable $callback, ?Model $tenant = null): mixed
+    {
+        $previous = [
+            $this->site,
+            $this->frontend,
+            $this->tenant,
+            $this->authUser,
+            $this->authUserResolved,
+            $this->panel,
+            $this->panelModule,
+            $this->panelFrontend,
+        ];
+
+        $site instanceof Site
+            ? $this->set($site, null, $tenant)
+            : $this->setKey($site, null, $tenant);
 
         try {
-            return $callback($site, $this);
+            return $callback($this->site, $this);
         } finally {
-            [$this->site, $this->tenant, $this->scopeable, $this->authUser, $this->authUserResolved] = $previous;
+            [
+                $this->site,
+                $this->frontend,
+                $this->tenant,
+                $this->authUser,
+                $this->authUserResolved,
+                $this->panel,
+                $this->panelModule,
+                $this->panelFrontend,
+            ] = $previous;
         }
     }
 
@@ -99,11 +138,142 @@ final class SiteContext
         return $this->site;
     }
 
-    /** Current site or fail loudly — for callers that cannot proceed without one. */
-    public function requireSite(): Site
+    public function siteKey(): ?string
     {
-        return $this->site
-            ?? throw InvalidSiteException::noCurrentSite('read');
+        return $this->site?->key;
+    }
+
+    public function requireSite(string $operation = 'read'): Site
+    {
+        return $this->site ?? throw InvalidSiteException::noCurrentSite($operation);
+    }
+
+    /** Frontend entry of the current request; null inside a panel. */
+    public function frontend(): ?Frontend
+    {
+        return $this->frontend;
+    }
+
+    public function requireFrontend(): Frontend
+    {
+        return $this->frontend
+            ?? throw new InvalidSiteException('No frontend is bound: frontend routes must run behind sn-resolve-site-context.');
+    }
+
+    /** Whether this request came through a panel rather than a frontend route. */
+    public function isPanel(): bool
+    {
+        return $this->panel;
+    }
+
+    /**
+     * Plugin that owns the current panel resource/page.
+     *
+     * A panel can host several plugins, so this is resolved from Filament's
+     * current resource/page configuration; dashboard and auth pages have none.
+     */
+    public function panelModule(): ?string
+    {
+        if (! $this->panel || $this->site === null) {
+            return null;
+        }
+
+        if ($this->panelModule !== null) {
+            return $this->panelModule;
+        }
+
+        $panel = Filament::getCurrentPanel();
+
+        if ($panel === null) {
+            return null;
+        }
+
+        $resourceKey = Filament::getCurrentResourceConfigurationKey();
+
+        if ($resourceKey !== null) {
+            $module = $this->moduleIdOf($panel->getResourceConfigurations()[$resourceKey] ?? null);
+
+            if ($module !== null) {
+                return $this->panelModule = $module;
+            }
+        }
+
+        $pageKey = Filament::getCurrentPageConfigurationKey();
+
+        if ($pageKey !== null) {
+            $module = $this->moduleIdOf($panel->getPageConfigurations()[$pageKey] ?? null);
+
+            if ($module !== null) {
+                return $this->panelModule = $module;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Frontend the current panel module's URLs should use.
+     *
+     * This is a URL-building preference, not the request's frontend: frontend()
+     * stays null in a panel, so auth guards keep using the panel guard.
+     */
+    public function panelFrontend(): ?Frontend
+    {
+        if (! $this->panel || $this->site === null) {
+            return null;
+        }
+
+        if ($this->panelFrontend !== null) {
+            return $this->panelFrontend;
+        }
+
+        $module = $this->panelModule();
+
+        return $module === null
+            ? null
+            : $this->panelFrontend = $this->site->frontend($module);
+    }
+
+    /**
+     * Frontend to use for frontend-aware work in either request type.
+     *
+     * Uses the current request's frontend on the frontend, and the panel module's
+     * frontend inside a panel. Unlike {@see frontend()}, this may be non-null in a
+     * panel; only use it for URL building or frontend metadata, never as the
+     * request's auth frontend (panel auth still follows the panel guard).
+     */
+    public function preferredFrontend(): ?Frontend
+    {
+        return $this->frontend ?? $this->panelFrontend();
+    }
+
+    /**
+     * Named route URL of the preferred frontend.
+     *
+     * Never searches other frontends: null when there is no preferred frontend,
+     * or when the exact route name was not registered. For an explicitly chosen
+     * module use {@see Site::route()} instead.
+     */
+    public function route(string $routeName, mixed $parameters = [], bool $absolute = true): ?string
+    {
+        $frontend = $this->preferredFrontend();
+
+        if ($frontend === null) {
+            return null;
+        }
+
+        if (! app('router')->has($frontend->routeName($routeName))) {
+            return null;
+        }
+
+        return $this->requireSite()->route($frontend->pluginId, $routeName, $parameters, $absolute);
+    }
+
+    private function moduleIdOf(?object $configuration): ?string
+    {
+        return $configuration !== null && method_exists($configuration, 'getModuleId')
+            ? $configuration->getModuleId()
+            : null;
     }
 
     public function mode(): ?SiteMode
@@ -111,72 +281,26 @@ final class SiteContext
         return $this->site?->mode;
     }
 
-    /**
-     * Effective option of the current site (site options > the owning module's
-     * config). Without a site the default is returned: rendering must never
-     * throw just because no site is bound.
-     */
-    public function option(string $path, mixed $default = null): mixed
+    /** Base currency of the current site. */
+    public function currency(): string
     {
-        return $this->site?->getOption($path, $default) ?? $default;
+        return $this->requireSite()->defaultCurrency;
     }
 
-    /** Guard the site authenticates with (an identity field of the site, fixed by its plugin per panel). */
+    /** Frontend option of one module; without a site the default is returned. */
+    public function getFrontendOption(string $module, string $path, mixed $default = null): mixed
+    {
+        return $this->site?->getFrontendOption($module, $path, $default) ?? $default;
+    }
+
     public function getGuard(): string
     {
-        return $this->site?->authGuard ?? 'web';
+        return $this->frontend?->authGuard ?? 'web';
     }
 
-    /** Auth user type the site expects, e.g. `user` or `member`. */
     public function getAuthUserType(): string
     {
-        return $this->site?->authUserType ?? 'member';
-    }
-
-    /** @return array{scope_type: string, scope_id: int}|array{} */
-    public function scopeable(): array
-    {
-        return $this->scopeable;
-    }
-
-    /**
-     * Effective module scope for the current request.
-     *
-     * The site scope wins; an unresolved scope fails closed. There is no
-     * fallback: components live inside sites, and code running without a site
-     * context (console, queue) passes an explicit scopeable to
-     * applyDeclaredScope() instead of relying on implicit derivation.
-     *
-     * @return array{scope_type: string, scope_id: int}
-     *
-     * @throws InvalidScopeException when no site is bound, or a bound site has
-     *                               no resolved scopeable, or the suffix is unknown
-     */
-    public function scopeableOrDefault(?string $suffix = null): array
-    {
-        if ($this->site === null) {
-            throw InvalidSiteException::noCurrentSite('scope resolution');
-        }
-
-        if ($this->scopeable === []) {
-            throw InvalidScopeException::invalidConfiguration(
-                $this->site->id(),
-                'the bound site has no resolved scopeable',
-            );
-        }
-
-        if (blank($suffix)) {
-            return $this->scopeable;
-        }
-
-        // Sub-scopes come from the map built at registration: an explicit
-        // override on the component may differ from a naive derivation.
-        return $this->site->getScope($suffix)
-            ?? throw InvalidScopeException::unknownScopeSuffix(
-                $this->site->id(),
-                $suffix,
-                array_keys($this->site->scopes),
-            );
+        return $this->frontend?->authUserType ?? 'member';
     }
 
     public function tenant(): ?Model
@@ -189,22 +313,14 @@ final class SiteContext
         return $this->tenant?->getKey();
     }
 
-    /** Override the identity of this request; the site's resolver is then skipped. */
     public function authUser(?Model $authUser): void
     {
         $this->authUser = $authUser;
         $this->authUserResolved = true;
     }
 
-    /**
-     * Guard user of the current site: `Auth::guard($guard)->user()`.
-     *
-     * This is always the user model behind the guard. The site's auth subject
-     * may be a different model (a member); read that through getAuthUser().
-     */
     public function getUser(): ?Model
     {
-        // Panels and console have no site: never guess a guard there.
         if ($this->site === null) {
             return null;
         }
@@ -212,15 +328,6 @@ final class SiteContext
         return Auth::guard($this->getGuard())->user();
     }
 
-    /**
-     * Current frontend identity, resolved once per request by the site's
-     * `auth.user_type` and cached until the context changes.
-     *
-     * Panels and console have no site: they never guess an identity, so
-     * components there must receive the user explicitly.
-     *
-     * @throws InvalidSiteException when the site names an unregistered type
-     */
     public function getAuthUser(): ?Model
     {
         if ($this->site === null) {
@@ -235,7 +342,7 @@ final class SiteContext
         $resolver = self::$authUserResolvers[$type] ?? null;
 
         if ($resolver === null) {
-            throw InvalidSiteException::unknownAuthUser($type, $this->site->id());
+            throw InvalidSiteException::unknownAuthUser($type, $this->site->key);
         }
 
         $this->authUser = $resolver($this->site, $this->getGuard());
@@ -249,77 +356,84 @@ final class SiteContext
         return $this->getAuthUser() !== null;
     }
 
-    /** Guard write paths before touching models inside an aggregate view. */
+    /**
+     * Identity acting on the current request, whichever entry it came through:
+     * the panel guard user inside a panel, the frontend auth user otherwise.
+     *
+     * getAuthUser() / getGuard() keep their frontend-only meaning (a panel has no
+     * frontend, so they never resolve there); this method is the one lifecycle
+     * code such as audit logs should use.
+     */
+    public function actor(): ?Model
+    {
+        if ($this->panel) {
+            return Filament::auth()->user();
+        }
+
+        return $this->getAuthUser();
+    }
+
     public function assertWritable(): void
     {
         if ($this->site?->isReadOnly()) {
-            throw InvalidSiteException::readOnly($this->site->id());
+            throw InvalidSiteException::readOnly($this->site->key);
         }
     }
 
     /**
-     * Frontend query: the site's own scope (or a registered sub-scope) plus the
-     * site mode rule — Tenant fails closed without a tenant, Platform only reads
-     * tenant-less rows, Aggregate reads every tenant's rows of the scope.
+     * Context query: the current site (optionally one of its partitions), plus
+     * the ownership rule of the site mode.
      *
-     * Rendering without a bound site is a development error: pass an explicit
-     * scopeable via applyDeclaredScope() when the caller owns the conditions.
-     *
-     * @throws InvalidSiteException when no site is bound
+     * @param  bool  $withTenant  false when the caller already scopes the tenant axis itself
      */
-    public function applySiteScope(Builder $query, ?string $suffix = null): Builder
+    public function applySiteScope(Builder $query, ?string $partition = null, bool $withTenant = true): Builder
     {
-        $scopeable = $this->scopeableOrDefault($suffix);
+        $query->where('site', $this->requireSite()->key);
 
-        $query->where('scope_type', $scopeable['scope_type'])
-            ->where('scope_id', $scopeable['scope_id']);
-
-        return $this->applyMode($query);
-    }
-
-    /**
-     * Explicit-scope query: the caller knows the data space (panel declaration,
-     * a record's own scope, a console/queue batch).
-     *
-     * With a site: scope plus the site mode rule. Without one: scope plus the
-     * tenant rule of the current context (panel tenancy / platform rows).
-     * Pass $withTenant = false for a record-relation query where the parent
-     * already fixes the tenant: the scope pair is then the only condition.
-     *
-     * @param  array{scope_type: string, scope_id: int}  $scopeable
-     *
-     * @throws InvalidScopeException when the scopeable is empty or has no scope type
-     */
-    public function applyDeclaredScope(Builder $query, array $scopeable, bool $withTenant = true): Builder
-    {
-        if (blank($scopeable['scope_type'] ?? null)) {
-            throw InvalidScopeException::missingScopeable(
-                'the explicit query has no scope_type (a component without a declared scope?)'
-            );
+        if (filled($partition)) {
+            $query->where('partition', $partition);
         }
-
-        $query->where('scope_type', $scopeable['scope_type'])
-            ->where('scope_id', $scopeable['scope_id'] ?? 0);
 
         if (! $withTenant) {
             return $query;
         }
 
-        if ($this->site) {
+        return $this->applyMode($query);
+    }
+
+    /**
+     * Explicit-site query: the caller knows the data space (panel declaration,
+     * a record's own site, a console/queue batch).
+     *
+     * @param  bool  $withTenant  false for a record-relation query where the parent already fixes the tenant
+     */
+    public function applyDeclaredSite(
+        Builder $query,
+        string $siteKey,
+        ?string $partition = null,
+        bool $withTenant = true,
+    ): Builder {
+        $query->where('site', $siteKey);
+
+        if (filled($partition)) {
+            $query->where('partition', $partition);
+        }
+
+        if (! $withTenant) {
+            return $query;
+        }
+
+        if ($this->site !== null) {
             return $this->applyMode($query);
         }
 
-        // A tenancy panel already scopes every resource model through a global scope
-        // named after the panel; adding ours would duplicate the same predicate.
-        // Resource queries pass withTenant: false themselves — a resource with
-        // isScopedToTenant(false) has no such global scope but must stay unfiltered.
         $panel = Filament::getCurrentPanel();
 
         if ($panel?->hasTenancy() && $query->getModel()::hasGlobalScope($panel->getTenancyScopeName())) {
             return $query;
         }
 
-        return $query->scopeTenant();
+        return $query->tenant();
     }
 
     /** Site ownership rule: who owns the rows this site may read. */

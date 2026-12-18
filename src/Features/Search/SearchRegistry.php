@@ -12,7 +12,6 @@ use Wsmallnews\Support\Features\Search\Engines\ConfigurableEngine;
 use Wsmallnews\Support\Features\Search\Engines\DatabaseEngine;
 use Wsmallnews\Support\Features\Search\Engines\Engine;
 use Wsmallnews\Support\Features\Search\Engines\ScoutEngine;
-use Wsmallnews\Support\Features\Site\Concerns\AssertsSiteOwnership;
 use Wsmallnews\Support\Features\Site\Site;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 
@@ -20,14 +19,11 @@ use Wsmallnews\Support\Support\Utils as SupportUtils;
  * Global search registry: modules register sources and options per site, the
  * Livewire component consumes them. See the Search section of the README.
  *
- * Storage stays keyed by module then site. A site's search space belongs to
- * exactly one module (the plugin that owns the site), so writes keep the module
- * argument (ownership is asserted) while reads take only the site and derive it.
+ * Storage is keyed by module then site. A site may host several frontends, so
+ * reads require the module explicitly; the registry never guesses an owner.
  */
 class SearchRegistry
 {
-    use AssertsSiteOwnership;
-
     /**
      * Module options per site: module => site id => options.
      *
@@ -51,7 +47,6 @@ class SearchRegistry
     /** Declare options for one site; merged over the previous declaration. */
     public function config(string $module, array $config, Site $site): static
     {
-        $this->assertOwnership($module, $site);
 
         $sites = $this->configs->get($module, collect());
         $sites->put($site->id(), array_merge($sites->get($site->id(), []), $config));
@@ -61,24 +56,23 @@ class SearchRegistry
         return $this;
     }
 
-    /** Read the site's search options (owning module derived from the site). */
-    public function getConfig(Site $site, ?string $key = null, mixed $default = null): mixed
+    /** Read the module's search options on one site. */
+    public function getConfig(string $module, Site $site, ?string $key = null, mixed $default = null): mixed
     {
-        $config = (array) $this->configs->get($this->siteModule($site), collect())->get($site->id(), []);
+        $config = (array) $this->configs->get($module, collect())->get($site->id(), []);
 
         return $key === null ? $config : ($config[$key] ?? $default);
     }
 
-    /** Resolve in order: site declaration, global sn-support.search.*, then $default. */
-    public function resolveConfig(Site $site, string $key, mixed $default = null): mixed
+    /** Resolve in order: module declaration, global sn.support.search.*, then $default. */
+    public function resolveConfig(string $module, Site $site, string $key, mixed $default = null): mixed
     {
-        return $this->getConfig($site, $key)
+        return $this->getConfig($module, $site, $key)
             ?? SupportUtils::getSearchConfig($key, $default);
     }
 
     public function register(string $module, array | SearchSource $source, Site $site): static
     {
-        $this->assertOwnership($module, $site);
 
         // Prefer passing a SearchSource instance (held as-is); arrays are normalized by the constructor.
         // The site is bound here so the source derives its own data space, never the request context.
@@ -88,7 +82,7 @@ class SearchRegistry
             throw new SupportException(__('sn-support::search.exceptions.model_required', ['module' => $module]));
         }
 
-        $this->assertScopeSuffix($candidate, $site);
+        $this->assertPartition($candidate, $site);
 
         $sites = $this->sources->get($module, collect());
         $sources = $sites->get($site->id(), collect());
@@ -123,7 +117,7 @@ class SearchRegistry
      *
      * @return Collection<string, Collection<int, SearchResult>>
      */
-    public function search(string $query, Site $site, ?int $limit = null): Collection
+    public function search(string $module, Site $site, string $query, ?int $limit = null): Collection
     {
         $query = trim($query);
 
@@ -131,13 +125,13 @@ class SearchRegistry
             return collect();
         }
 
-        if (! $this->hasSearch($site)) {
-            throw new SupportException(__('sn-support::search.exceptions.search_not_found', ['module' => $this->siteModule($site)]));
+        if (! $this->hasSearch($module, $site)) {
+            throw new SupportException(__('sn-support::search.exceptions.search_not_found', ['module' => $module]));
         }
 
-        $engine = $this->resolveEngine($site);
+        $engine = $this->resolveEngine($module, $site);
 
-        $candidates = $this->getSources($site)
+        $candidates = $this->getSources($module, $site)
             ->filter(fn (SearchSource $source) => $source->visible())
             ->sortBy(fn (SearchSource $source) => $source->sort())
             ->values();
@@ -145,11 +139,11 @@ class SearchRegistry
         $groups = collect();
 
         foreach ($candidates as $source) {
-            // Limit precedence: explicit argument > source > site declaration > global
+            // Limit precedence: explicit argument > source > module declaration > global
             if ($limit !== null) {
                 $source = $source->merge(['limit' => $limit]);
             } elseif (($source->options()['limit'] ?? null) === null) {
-                $source = $source->merge(['limit' => $this->resolveConfig($site, 'limit')]);
+                $source = $source->merge(['limit' => $this->resolveConfig($module, $site, 'limit', null)]);
             }
 
             $results = $this->searchSource($source, $engine, $query);
@@ -165,9 +159,9 @@ class SearchRegistry
     /**
      * @return Collection<int, SearchSource>
      */
-    public function getSources(Site $site): Collection
+    public function getSources(string $module, Site $site): Collection
     {
-        return $this->sources->get($this->siteModule($site), collect())->get($site->id(), collect());
+        return $this->sources->get($module, collect())->get($site->id(), collect());
     }
 
     /**
@@ -175,9 +169,9 @@ class SearchRegistry
      *
      * @return array<string, array{view: string, render: ?Closure}>
      */
-    public function itemRenderers(Site $site): array
+    public function itemRenderers(string $module, Site $site): array
     {
-        return $this->getSources($site)
+        return $this->getSources($module, $site)
             ->filter(fn (SearchSource $source) => $source->visible())
             ->mapWithKeys(fn (SearchSource $source): array => [
                 $source->key() => ['view' => $source->itemView(), 'render' => $source->itemRender()],
@@ -186,9 +180,9 @@ class SearchRegistry
     }
 
     /** Resolve the results page URL; a closure receives the query, a string gets ?q= appended. */
-    public function resolvePage(Site $site, ?string $query = null): ?string
+    public function resolvePage(string $module, Site $site, ?string $query = null): ?string
     {
-        $page = $this->resolveConfig($site, 'page');
+        $page = $this->resolveConfig($module, $site, 'page', null);
 
         if ($page instanceof Closure) {
             return $page($query);
@@ -203,31 +197,31 @@ class SearchRegistry
             : $page;
     }
 
-    /** Whether this site has a registered search (at least one source). */
-    protected function hasSearch(Site $site): bool
+    /** Whether this module has a registered search on the site (at least one source). */
+    protected function hasSearch(string $module, Site $site): bool
     {
-        return $this->sources->get($this->siteModule($site), collect())->has($site->id());
+        return $this->sources->get($module, collect())->has($site->id());
     }
 
     /**
-     * A source may target one of the site's declared sub-scopes via `scope_suffix`;
-     * an unknown suffix fails at registration instead of returning no rows later.
+     * A source may declare the partition it reads; the partition is a plain
+     * component name (main, footer, …), so only its shape is validated here.
      */
-    protected function assertScopeSuffix(SearchSource $source, Site $site): void
+    protected function assertPartition(SearchSource $source, Site $site): void
     {
-        $suffix = $source->options()['scope_suffix'] ?? null;
+        $partition = (string) ($source->options()['partition'] ?? '');
 
-        if (blank($suffix) || $site->getScope((string) $suffix) !== null) {
+        if ($partition === '' || preg_match('/^[a-z0-9][a-z0-9_-]*$/i', $partition) === 1) {
             return;
         }
 
-        throw InvalidScopeException::unknownScopeSuffix($site->id(), (string) $suffix, array_keys($site->getScopes()));
+        throw InvalidScopeException::unknownPartition($site->id(), $partition, ['main']);
     }
 
-    /** Resolve the engine; engines implementing ConfigurableEngine receive the site options. */
-    protected function resolveEngine(Site $site): Engine
+    /** Resolve the engine; engines implementing ConfigurableEngine receive the module/site options. */
+    protected function resolveEngine(string $module, Site $site): Engine
     {
-        $engine = $this->resolveConfig($site, 'engine', 'database');
+        $engine = $this->resolveConfig($module, $site, 'engine', 'database');
 
         if ($engine === 'database') {
             $instance = app(DatabaseEngine::class);
@@ -244,7 +238,7 @@ class SearchRegistry
         }
 
         if ($instance instanceof ConfigurableEngine) {
-            $instance->setSearchConfig($this->getConfig($site) ?? []);
+            $instance->setSearchConfig($this->getConfig($module, $site) ?? []);
         }
 
         return $instance;

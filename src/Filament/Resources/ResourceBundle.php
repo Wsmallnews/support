@@ -10,7 +10,7 @@ use InvalidArgumentException;
  *
  * A bundle is only a declaration: toArray() renders plain registration entries
  * in the shape RegistersSites::resources()/pages() accept, and every rule about
- * instances, keys and scope suffixes is enforced by the registering plugin.
+ * instances, keys and partitions is enforced by the registering plugin.
  */
 class ResourceBundle
 {
@@ -36,7 +36,7 @@ class ResourceBundle
      */
     protected array $excluded = [];
 
-    protected ?string $suffix = null;
+    protected ?string $partition = null;
 
     protected ?string $key = null;
 
@@ -72,7 +72,7 @@ class ResourceBundle
     /**
      * Declare which related-scope keys a component reads and which bundle
      * class carries that data, e.g. ProductResource reads "extras" from
-     * ExtraResource. A partition (suffix()) then follows the bundle.
+     * ExtraResource. A partition (partition()) then follows the bundle.
      *
      * @param  class-string  $component
      * @param  array<string, class-string>  $relations  related key => carrier class
@@ -91,18 +91,18 @@ class ResourceBundle
     }
 
     /**
-     * Put the whole bundle in one partition of the site (scope_suffix), and
-     * make every relation carried inside the bundle follow it.
+     * Put the whole bundle in one partition of the site, and make every
+     * relation carried inside the bundle follow it.
      */
-    public function suffix(?string $suffix): static
+    public function partition(?string $partition): static
     {
-        if (filled($suffix) && str_contains($suffix, '::')) {
+        if (filled($partition) && str_contains($partition, '::')) {
             throw new InvalidArgumentException(
-                "Bundle suffix [{$suffix}] is a bare partition name; the site scope is derived by the registering plugin."
+                "Bundle partition [{$partition}] is a bare partition name; the site scope is derived by the registering plugin."
             );
         }
 
-        $this->suffix = filled($suffix) ? $suffix : null;
+        $this->partition = filled($partition) ? $partition : null;
 
         return $this;
     }
@@ -191,8 +191,8 @@ class ResourceBundle
 
             $overrides = $this->resolveRelations($class, $overrides);
 
-            if ($this->suffix !== null && ! array_key_exists('scope_suffix', $overrides)) {
-                $overrides['scope_suffix'] = $this->suffix;
+            if ($this->partition !== null && ! array_key_exists('partition', $overrides)) {
+                $overrides['partition'] = $this->partition;
             }
 
             if ($this->key === null) {
@@ -227,9 +227,9 @@ class ResourceBundle
             return $overrides;
         }
 
-        $declared = $overrides['related_scope_suffix'] ?? [];
+        $declared = $overrides['related_partition'] ?? [];
         $related = array_merge(
-            class_exists($class) && method_exists($class, 'getRelatedScopeSuffixes') ? $class::getRelatedScopeSuffixes() : [],
+            class_exists($class) && method_exists($class, 'getRelatedPartitions') ? $class::getRelatedPartitions() : [],
             (array) $declared,
         );
 
@@ -251,13 +251,13 @@ class ResourceBundle
                 continue;
             }
 
-            if ($this->suffix !== null) {
-                $related[$key] = $this->suffix;
+            if ($this->partition !== null) {
+                $related[$key] = $this->partition;
             }
         }
 
         if ($related !== []) {
-            $overrides['related_scope_suffix'] = $related;
+            $overrides['related_partition'] = $related;
         }
 
         return $overrides;

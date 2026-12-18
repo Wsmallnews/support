@@ -8,7 +8,7 @@ use Wsmallnews\Support\Filament\Forms\Concerns\HasEditorComponents;
 use Wsmallnews\Support\Filament\Forms\Concerns\HasRepeaterComponents;
 use Wsmallnews\Support\Filament\Forms\Concerns\HasUploadComponents;
 
-/** Form component factories applying the sn-support.form_components config. */
+/** Form component factories applying the sn.support.form_components config. */
 class FormComponents
 {
     use HasCommonFormComponents;

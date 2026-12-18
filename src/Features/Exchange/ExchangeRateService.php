@@ -87,7 +87,7 @@ class ExchangeRateService
         return $latest === null ? null : CarbonImmutable::parse($latest);
     }
 
-    /** Whether the newest successful fetch lies further back than `sn-support.exchange.stale_hours`. */
+    /** Whether the newest successful fetch lies further back than `sn.support.exchange.stale_hours`. */
     public function isStale(?int $hours = null): bool
     {
         $fetchedAt = $this->lastFetchedAt();

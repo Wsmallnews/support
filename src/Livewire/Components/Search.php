@@ -22,7 +22,7 @@ class Search extends Base
     /** Per-source result limit; null uses the source or global config. */
     public ?int $limit = null;
 
-    /** Display mode; null falls back to sn-support.search.display. */
+    /** Display mode; null falls back to sn.support.search.display. */
     public ?string $display = null;
 
     /** Render the inline submit button (page mode only); null falls back to module then global. */
@@ -36,7 +36,7 @@ class Search extends Base
 
         // Resolved into the property at mount so the view can read $display directly; a public
         // property would shadow any same-named view data.
-        $this->display = $this->display ?? (string) SearchFacade::resolveConfig($this->site(), 'display', 'dropdown');
+        $this->display = $this->display ?? (string) SearchFacade::resolveConfig($this->getModuleId(), $this->site(), 'display', 'dropdown');
     }
 
     /** Site the component renders in; fail-closed — embedding requires a site context. */
@@ -48,13 +48,13 @@ class Search extends Base
     public function render()
     {
         $groups = $this->isDropdownDisplay()
-            ? SearchFacade::search((string) $this->query, $this->site(), $this->limit)
+            ? SearchFacade::search($this->getModuleId(), $this->site(), (string) $this->query, $this->limit)
             : collect();
 
         return view('sn-support::livewire.components.search', [
             'groups' => $groups,
-            'debounce' => (string) SearchFacade::resolveConfig($this->site(), 'debounce', '300ms'),
-            'itemRenderers' => SearchFacade::itemRenderers($this->site()),
+            'debounce' => (string) SearchFacade::resolveConfig($this->getModuleId(), $this->site(), 'debounce', '300ms'),
+            'itemRenderers' => SearchFacade::itemRenderers($this->getModuleId(), $this->site()),
             'showSearchButton' => $this->isShowButton(),
         ]);
     }
@@ -69,7 +69,7 @@ class Search extends Base
     public function getDisplay(): string
     {
         return $this->display
-            ?? (string) SearchFacade::resolveConfig($this->site(), 'display', 'dropdown');
+            ?? (string) SearchFacade::resolveConfig($this->getModuleId(), $this->site(), 'display', 'dropdown');
     }
 
     /** Whether to render the submit button (page mode only), same precedence as display. */
@@ -83,7 +83,7 @@ class Search extends Base
             return $this->showButton;
         }
 
-        return (bool) SearchFacade::resolveConfig($this->site(), 'show_search_button', false);
+        return (bool) SearchFacade::resolveConfig($this->getModuleId(), $this->site(), 'show_search_button', false);
     }
 
     /** Submit button HTML passed to the wrapper suffix; clicking equals pressing Enter. */
@@ -104,7 +104,7 @@ class Search extends Base
             return;
         }
 
-        $url = SearchFacade::resolvePage($this->site(), $term);
+        $url = SearchFacade::resolvePage($this->getModuleId(), $this->site(), $term);
 
         if (blank($url)) {
             return;

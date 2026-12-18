@@ -9,7 +9,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\HtmlString;
 use InvalidArgumentException;
-use Wsmallnews\Support\Features\Site\Concerns\AssertsSiteOwnership;
 use Wsmallnews\Support\Features\Site\Site;
 use Wsmallnews\Support\Http\Controllers\FeedController;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
@@ -17,14 +16,11 @@ use Wsmallnews\Support\Support\Utils as SupportUtils;
 /**
  * Named RSS feed registry.
  *
- * Storage stays keyed by module then site. A site's feed space belongs to exactly
- * one module (the plugin that owns the site), so writes keep the module argument
- * (ownership is asserted) while reads take only the site and derive the module.
+ * Storage is keyed by module then site. A site may host several frontends, so
+ * reads require the module explicitly; the registry never guesses an owner.
  */
 class FeedRegistry
 {
-    use AssertsSiteOwnership;
-
     /**
      * @var Collection<string, Collection<string, array<string, mixed>>> module => siteId => options
      */
@@ -53,7 +49,6 @@ class FeedRegistry
     /** Declare feed options for one site (merged shallowly, later calls win). */
     public function config(string $module, array $config, Site $site): static
     {
-        $this->assertOwnership($module, $site);
 
         $sites = $this->configs->get($module, collect());
         $sites->put($site->id(), array_merge($sites->get($site->id(), []), $config));
@@ -70,7 +65,6 @@ class FeedRegistry
      */
     public function registers(string $module, array $feeds, Site $site): static
     {
-        $this->assertOwnership($module, $site);
 
         foreach ($feeds as $name => $feed) {
             $this->putFeed($module, $site, (string) $name, $feed);
@@ -86,7 +80,6 @@ class FeedRegistry
      */
     public function register(string $module, string $name, array $feed, Site $site): static
     {
-        $this->assertOwnership($module, $site);
 
         $this->putFeed($module, $site, $name, $feed);
 
@@ -94,23 +87,24 @@ class FeedRegistry
     }
 
     /**
-     * A feed occupies the site's URL space ({prefix}/feed/{name}) and its route name
-     * comes from the site group, so a second module on the same site would shadow the
-     * first. Only the module owning the site may register feeds on it.
+     * A feed occupies the site's URL space ({prefix}/{feed.uri}/{name}); when two
+     * modules share a site their `feed.uri` declarations must differ, otherwise the
+     * later route shadows the earlier one.
      */
     public function routes(string $module, Site $site): void
     {
-        $this->assertOwnership($module, $site);
 
-        // Site declaration wins, then sn-support.feeds.
-        $uri = trim((string) $this->resolveConfig($site, 'uri', 'feed'), '/');
+        // Module declaration wins, then sn.support.feeds.
+        $uri = trim((string) $this->resolveConfig($module, $site, 'uri', 'feed'), '/');
 
         Route::get($uri, [FeedController::class, 'moduleIndex'])
             ->defaults('feed_site', $site->id())
+            ->defaults('feed_module', $module)
             ->name('feed');
 
         $show = Route::get($uri . '/{name}', [FeedController::class, 'moduleShow'])
             ->defaults('feed_site', $site->id())
+            ->defaults('feed_module', $module)
             ->where('name', '[a-z0-9\-]+')
             ->name('feed.show');
 
@@ -122,61 +116,61 @@ class FeedRegistry
      * ---------- Reads ----------
      */
 
-    /** Read the site's feed options (owning module derived from the site). */
-    public function getConfig(Site $site, ?string $key = null, mixed $default = null): mixed
+    /** Read the module's feed options on one site. */
+    public function getConfig(string $module, Site $site, ?string $key = null, mixed $default = null): mixed
     {
-        $config = (array) $this->configs->get($this->siteModule($site), collect())->get($site->id(), []);
+        $config = (array) $this->configs->get($module, collect())->get($site->id(), []);
 
         return $key === null ? $config : ($config[$key] ?? $default);
     }
 
-    /** Resolve in order: site declaration, global sn-support.feeds.*, then $default. */
-    public function resolveConfig(Site $site, string $key, mixed $default = null): mixed
+    /** Resolve in order: module declaration, global sn.support.feeds.*, then $default. */
+    public function resolveConfig(string $module, Site $site, string $key, mixed $default = null): mixed
     {
-        return $this->getConfig($site, $key)
+        return $this->getConfig($module, $site, $key)
             ?? SupportUtils::getFeedsConfig($key, $default);
     }
 
     /**
-     * Feeds of one site, keyed by feed name.
+     * Feeds of one module on one site, keyed by feed name.
      *
      * @return Collection<string, array<string, mixed>>
      */
-    public function getFeeds(Site $site): Collection
+    public function getFeeds(string $module, Site $site): Collection
     {
-        return $this->feeds->get($this->siteModule($site), collect())->get($site->id(), collect());
+        return $this->feeds->get($module, collect())->get($site->id(), collect());
     }
 
     /**
-     * Resolve a feed of the given site by name; null when missing.
+     * Resolve a feed of the given module and site by name; null when missing.
      *
      * @return array<string, mixed>|null
      */
-    public function getFeed(string $name, Site $site): ?array
+    public function getFeed(string $module, Site $site, string $name): ?array
     {
-        return $this->getFeeds($site)->get($name);
+        return $this->getFeeds($module, $site)->get($name);
     }
 
-    /** RSS autodiscovery <link> tags for the site, one per feed. */
-    public function autodiscoveryTags(Site $site): HtmlString
+    /** RSS autodiscovery <link> tags for one module's feeds on the site. */
+    public function autodiscoveryTags(string $module, Site $site): HtmlString
     {
         $lines = [];
 
-        foreach ($this->getFeeds($site) as $name => $feed) {
+        foreach ($this->getFeeds($module, $site) as $name => $feed) {
             $lines[] = sprintf(
                 '<link rel="alternate" type="application/rss+xml" title="%s" href="%s" />',
                 e((string) value($feed['title'] ?? null ?: config('app.name'))),
-                e($this->feedUrl($name, $site)),
+                e($this->feedUrl($module, $site, $name)),
             );
         }
 
         return new HtmlString(implode("\n", $lines));
     }
 
-    /** Subscription URL for one feed of the given site. */
-    public function feedUrl(string $name, Site $site): string
+    /** Subscription URL for one feed of the given module and site. */
+    public function feedUrl(string $module, Site $site, string $name): string
     {
-        $routeName = $this->feedRouteNames[$this->siteModule($site)][$site->id()] ?? null;
+        $routeName = $this->feedRouteNames[$module][$site->id()] ?? null;
 
         return $routeName ? sn_route($routeName, ['name' => $name]) : '';
     }
@@ -185,13 +179,13 @@ class FeedRegistry
      * ---------- Rendering ----------
      */
 
-    /** Render RSS 2.0: the site's aggregate stream when name is null, its named feed otherwise. */
-    public function render(Site $site, ?string $name = null): HtmlString
+    /** Render RSS 2.0: the module's aggregate stream when name is null, its named feed otherwise. */
+    public function render(string $module, Site $site, ?string $name = null): HtmlString
     {
-        $ttl = (int) $this->resolveConfig($site, 'cache_ttl', 3600);
+        $ttl = (int) $this->resolveConfig($module, $site, 'cache_ttl', 3600);
         $xml = $ttl <= 0
-            ? $this->compile($site, $name)
-            : Cache::remember($this->cacheKey($site, $name), $ttl, fn (): string => $this->compile($site, $name));
+            ? $this->compile($module, $site, $name)
+            : Cache::remember($this->cacheKey($module, $site, $name), $ttl, fn (): string => $this->compile($module, $site, $name));
 
         return new HtmlString($xml);
     }
@@ -242,13 +236,13 @@ class FeedRegistry
     }
 
     /** Cache key carries tenant, module, site, host and feed, so entries never bleed across contexts. */
-    protected function cacheKey(Site $site, ?string $name): string
+    protected function cacheKey(string $module, Site $site, ?string $name): string
     {
         $tenant = current_tenant()?->getKey() ?? 'global';
         $host = request()->getHost();
 
         return 'sn-support:feed:' . $tenant . ':' . $site->id() . ':' . $host
-            . ':' . $this->siteModule($site) . ':' . ($name ?? '-aggregate');
+            . ':' . $module . ':' . ($name ?? '-aggregate');
     }
 
     /** Forget every cached shape of one module on one site. */
@@ -293,12 +287,12 @@ class FeedRegistry
         return array_values($pairs);
     }
 
-    /** Build the RSS 2.0 XML: the site's aggregate stream, or one named feed. */
-    protected function compile(Site $site, ?string $name): string
+    /** Build the RSS 2.0 XML: the module's aggregate stream, or one named feed. */
+    protected function compile(string $module, Site $site, ?string $name): string
     {
         if ($name !== null) {
-            $feed = $this->getFeed($name, $site) ?? [];
-            $items = $this->resolveItems($feed, $site);
+            $feed = $this->getFeed($module, $site, $name) ?? [];
+            $items = $this->resolveItems($module, $site, $feed);
             $channel = [
                 'title' => (string) value($feed['title'] ?? null ?: config('app.name')),
                 'description' => value($feed['description'] ?? null),
@@ -307,11 +301,11 @@ class FeedRegistry
         } else {
             $items = [];
 
-            foreach ($this->getFeeds($site) as $feed) {
-                $items = array_merge($items, $this->resolveItems($feed, $site));
+            foreach ($this->getFeeds($module, $site) as $feed) {
+                $items = array_merge($items, $this->resolveItems($module, $site, $feed));
             }
 
-            $config = $this->getConfig($site);
+            $config = $this->getConfig($module, $site);
             $channel = [
                 'title' => (string) (value($config['title'] ?? null) ?: config('app.name')),
                 'description' => value($config['description'] ?? null),
@@ -320,7 +314,7 @@ class FeedRegistry
 
             // Aggregate streams sort by updated_at desc and truncate by the override chain.
             usort($items, fn (array $a, array $b): int => $this->timestamp($b['updated_at'] ?? null) <=> $this->timestamp($a['updated_at'] ?? null));
-            $limit = (int) $this->resolveConfig($site, 'aggregate_limit', 50);
+            $limit = (int) $this->resolveConfig($module, $site, 'aggregate_limit', 50);
             $items = array_slice($items, 0, $limit);
         }
 
@@ -363,16 +357,16 @@ class FeedRegistry
 
     /**
      * Run the items closure, drop entries without a URL, then apply the feed limit.
-     * Cap chain: the definition's own limit > site declaration (feed.limit) >
-     * sn-support.feeds.limit.
+     * Cap chain: the definition's own limit > module declaration (feed.limit) >
+     * sn.support.feeds.limit.
      *
      * @param  array<string, mixed>  $feed
      * @return array<int, array<string, mixed>>
      */
-    protected function resolveItems(array $feed, Site $site): array
+    protected function resolveItems(string $module, Site $site, array $feed): array
     {
         $items = ($feed['items'] ?? null) ? ($feed['items'])() : [];
-        $limit = (int) value($feed['limit'] ?? $this->resolveConfig($site, 'limit', 50));
+        $limit = (int) value($feed['limit'] ?? $this->resolveConfig($module, $site, 'limit', 50));
 
         $resolved = [];
 

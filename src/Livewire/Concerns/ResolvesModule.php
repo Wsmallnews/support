@@ -4,13 +4,14 @@ namespace Wsmallnews\Support\Livewire\Concerns;
 
 use Livewire\Attributes\Locked;
 use RuntimeException;
+use Wsmallnews\Support\Features\Site\SiteContext;
 
 /**
- * Module id of the component, defaulting to the site's owner.
+ * Module id of an embeddable component.
  *
- * Composition is keyed by module (an asset of the registering plugin); search,
- * feed and sitemap are keyed by site and derive the module themselves, so they
- * never read this value.
+ * An explicit module always wins. Without one, the preferred frontend (request
+ * frontend, or the panel module's frontend) identifies the owner; the module is
+ * never inferred by scanning arbitrary site modules.
  *
  * Requires ScopedBySite (every Support Livewire component has it).
  */
@@ -21,9 +22,10 @@ trait ResolvesModule
 
     public function getModuleId(): string
     {
-        return $this->module ?? $this->site()?->pluginId
+        return $this->module
+            ?? app(SiteContext::class)->preferredFrontend()?->pluginId
             ?? throw new RuntimeException(sprintf(
-                'Component [%s] needs a site context or an explicit module.',
+                'Component [%s] needs an explicit module or a preferred frontend.',
                 static::class
             ));
     }

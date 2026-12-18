@@ -8,9 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use LogicException;
-use Wsmallnews\Support\Exceptions\InvalidScopeException;
 use Wsmallnews\Support\Features\Site\Site;
-use Wsmallnews\Support\Features\Site\SiteRegistry;
 use Wsmallnews\Support\Helpers\FilamentModelHelper;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 
@@ -70,26 +68,22 @@ class SearchSource
     }
 
     /**
-     * Data space of this source: the site's own pair (an aggregate site resolves
-     * to its source), or the sub-scope named by `scope_suffix`.
+     * Data space of this source: the site's own partition, or the partition
+     * named by `partition`.
      *
-     * An undeclared suffix fails loudly — falling back to the site's main scope
-     * would silently search a different partition than the registrant asked for.
+     * An undeclared partition fails loudly — falling back to the site's main
+     * partition would silently search a different partition than the registrant
+     * asked for.
      *
-     * @return array{scope_type: string, scope_id: int}
+     * @return array{site: string, partition: string}
      */
-    public function scopeable(): array
+    public function dataSpace(): array
     {
         $site = $this->site ?? throw new LogicException('A search source must be bound to a site before querying.');
 
-        $suffix = $this->options['scope_suffix'] ?? null;
+        $partition = (string) ($this->options['partition'] ?? '');
 
-        if (blank($suffix)) {
-            return app(SiteRegistry::class)->scopeableFor($site);
-        }
-
-        return $site->getScope((string) $suffix)
-            ?? throw InvalidScopeException::unknownScopeSuffix($site->id(), (string) $suffix, array_keys($site->getScopes()));
+        return ['site' => $site->id(), 'partition' => $partition !== '' ? $partition : 'main'];
     }
 
     public function key(): string
@@ -165,7 +159,7 @@ class SearchSource
     public function modifyQuery(Builder $query): Builder
     {
         if ($this->isSiteScoped()) {
-            $query->forScopeable($this->scopeable());
+            $query->forSite($this->dataSpace());
         }
 
         if (($modifier = $this->options['query'] ?? null) instanceof Closure) {

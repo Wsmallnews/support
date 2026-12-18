@@ -222,7 +222,7 @@ class MoneyManager
         );
     }
 
-    /** Whether the stored rates are older than `sn-support.exchange.stale_hours`; callers decide what to do. */
+    /** Whether the stored rates are older than `sn.support.exchange.stale_hours`; callers decide what to do. */
     public function isExchangeRateStale(?int $hours = null): bool
     {
         return $this->exchangeRates->isStale($hours);

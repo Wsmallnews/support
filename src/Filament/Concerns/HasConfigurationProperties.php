@@ -59,17 +59,16 @@ trait HasConfigurationProperties
 
     protected array | Closure | null $globallySearchableAttributes = null;
 
-    protected string | Closure | null $scopeType = null;
-
-    protected int | Closure | null $scopeId = null;
+    protected string | Closure | null $partition = null;
 
     /**
-     * Sub-scope suffix per related key (e.g. ['composition' => 'post']), used when this
-     * component reads another resource's rows. A missing key means the site's base scope.
+     * Partition per related key (e.g. ['composition' => 'post']), used when this
+     * component reads another resource's rows. A missing key means this
+     * component's own partition.
      *
      * @var array<string, string>|Closure|null
      */
-    protected array | Closure | null $relatedScopeSuffix = null;
+    protected array | Closure | null $relatedPartition = null;
 
     /**
      * Module id owning this resource, used to address module-level registries. Orthogonal to
@@ -77,25 +76,7 @@ trait HasConfigurationProperties
      */
     protected string | Closure | null $moduleId = null;
 
-    /**
-     * Site this component was registered for ("plugin:key"). Null for components registered
-     * directly on the panel (activity logs, non-site modules) — those have no site context.
-     */
-    protected ?string $siteId = null;
-
     protected array $customProperties = [];
-
-    public function siteId(?string $siteId): static
-    {
-        $this->siteId = $siteId;
-
-        return $this;
-    }
-
-    public function getSiteId(): ?string
-    {
-        return $this->siteId;
-    }
 
     public function navigationGroup(string | UnitEnum | Closure | null $group): static
     {
@@ -402,52 +383,42 @@ trait HasConfigurationProperties
     }
 
     // ========================================================================
-    // Scope setters & getters
+    // Partition setters & getters
     // ========================================================================
 
-    public function scopeType(string | Closure | null $scopeType): static
+    public function partition(string | Closure | null $partition): static
     {
-        $this->scopeType = $scopeType;
+        $this->partition = $partition;
 
         return $this;
     }
 
-    public function getScopeType(): ?string
+    public function getPartition(): ?string
     {
-        return $this->evaluate($this->scopeType);
-    }
+        $partition = $this->evaluate($this->partition);
 
-    public function scopeId(int | Closure | null $scopeId): static
-    {
-        $this->scopeId = $scopeId;
-
-        return $this;
-    }
-
-    public function getScopeId(): ?int
-    {
-        return $this->evaluate($this->scopeId);
+        return filled($partition) ? (string) $partition : null;
     }
 
     /**
-     * Related-scope suffix map: key is the related resource key the caller uses
-     * (e.g. 'composition'), value is the suffix that resource lives in.
+     * Related-partition map: key is the related resource key the caller uses
+     * (e.g. 'composition'), value is the partition that resource lives in.
      *
-     * @param  array<string, string>|Closure|null  $suffixes
+     * @param  array<string, string>|Closure|null  $partitions
      */
-    public function relatedScopeSuffix(array | Closure | null $suffixes): static
+    public function relatedPartition(array | Closure | null $partitions): static
     {
-        $this->relatedScopeSuffix = $suffixes;
+        $this->relatedPartition = $partitions;
 
         return $this;
     }
 
     /** @return array<string, string> */
-    public function getRelatedScopeSuffix(): array
+    public function getRelatedPartition(): array
     {
-        $suffixes = $this->evaluate($this->relatedScopeSuffix);
+        $partitions = $this->evaluate($this->relatedPartition);
 
-        return is_array($suffixes) ? $suffixes : [];
+        return is_array($partitions) ? $partitions : [];
     }
 
     // ========================================================================

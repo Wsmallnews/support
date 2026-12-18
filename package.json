@@ -2,24 +2,13 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "dev:scripts": "node bin/build.js --dev",
-        "build:scripts": "node bin/build.js",
-        "dev": "npm-run-all --parallel dev:*",
-        "build": "npm-run-all build:*"
+        "dev": "node bin/build.js --dev",
+        "build": "node bin/build.js"
     },
     "devDependencies": {
-        "@tailwindcss/postcss": "^4.1.17",
-        "autoprefixer": "^10.4.22",
-        "cross-env": "^10.0.0",
-        "cssnano": "^7.1.0",
-        "esbuild": "^0.25.9",
-        "filepond": "^4.31.4",
-        "filepond-plugin-image-preview": "^4.6.12",
-        "npm-run-all": "^4.1.5",
-        "postcss": "^8.5.6",
-        "postcss-cli": "^11.0.1",
-        "swiper": "^12.0.3",
-        "tailwindcss": "^4.1.17"
+        "esbuild": "^0.28.0",
+        "prettier": "^3.5.3",
+        "swiper": "^12.0.3"
     },
     "dependencies": {
         "glightbox": "^3.3.1"

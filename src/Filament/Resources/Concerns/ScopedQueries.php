@@ -7,12 +7,12 @@ use Illuminate\Database\Eloquent\Builder;
 use Wsmallnews\Support\Filament\Concerns\RequiresConfiguration;
 
 /**
- * Scopes a resource query to the data space declared at registration.
+ * Scopes a resource query to the panel's site and the partition declared at registration.
  *
- * Carries the scope contract (RequiresConfiguration) so a resource base only
- * imports this one trait: the pair comes from the registration declaration and
- * fails closed when none was injected. CanBeConfigured on the concrete resource
- * overrides the contract with the configuration-backed implementation.
+ * The site is the request's data space, bound by ResolvePanelSiteContext; the
+ * partition stays a registration/class identity because it is not part of the
+ * request context. A panel request always has a site, so a missing binding fails
+ * closed instead of borrowing another panel's data.
  *
  * Tenant handling is split with Filament: every resource model already carries
  * the panel's tenancy global scope, so adding our own tenant condition would
@@ -27,8 +27,8 @@ trait ScopedQueries
 
     protected static function applyScopeToQuery(Builder $query): Builder
     {
-        return $query->forScopeable(
-            static::getScopeable(),
+        return $query->siteContext(
+            static::getPartition(),
             withTenant: ! Filament::getCurrentPanel()?->hasTenancy(),
         );
     }

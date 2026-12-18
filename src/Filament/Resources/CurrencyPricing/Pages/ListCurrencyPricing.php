@@ -9,7 +9,7 @@ use Filament\Tables\Filters\Filter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceScope;
+use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceDataSpace;
 
 /**
  * Lists the priceable subjects of the site; the edit page sets their currency-specific prices.
@@ -17,7 +17,7 @@ use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceScope;
  */
 class ListCurrencyPricing extends ListRecords
 {
-    use ForwardsResourceScope;
+    use ForwardsResourceDataSpace;
 
     public static function getEloquentQuery(): Builder
     {

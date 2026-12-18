@@ -5,36 +5,39 @@ namespace Wsmallnews\Support\Features\Money;
 use Money\Currencies\ISOCurrencies;
 use Money\Currency;
 use Wsmallnews\Support\Exceptions\InvalidCurrencyException;
-use Wsmallnews\Support\Exceptions\InvalidSiteException;
 use Wsmallnews\Support\Features\Site\Site;
 use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Features\Site\SiteRegistry;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 
 /**
- * Resolves the currencies in play, split by scope:
+ * Resolves the currencies in play:
  *
- * - installation: the whitelist in `sn-support.currencies` (validation + exchange pairs only,
- *   deliberately without a default),
- * - site: its own `currencies` option, else its module's `options.currencies`; `default` is
- *   mandatory, `enabled` falls back to the installation whitelist.
+ * - installation: `sn-support.currencies.default` and `.enabled` — validates
+ *   every site currency and builds the exchange-rate pairs,
+ * - site: `Site::$defaultCurrency` + `Site::$enabledCurrencies` only.
  *
- * There is no global default currency: money always belongs to a site, so a missing site or a
- * site without `default` fails loudly instead of borrowing another currency. Callers in a
- * panel resolve the site from their resource (see PanelCurrency); console/queue calls must pass
- * an explicit currency.
+ * Money belongs to a site, so a missing site fails loudly instead of borrowing
+ * a currency. Callers in a panel read the site from SiteContext; console/queue
+ * calls must pass an explicit currency.
  */
 class CurrencyResolver
 {
     /** Session key of the visitor's chosen display currency. */
-    public const DISPLAY_SESSION_KEY = 'sn-support.display-currency';
+    public const DISPLAY_SESSION_KEY = 'sn.support.display-currency';
 
     public function __construct(protected SiteContext $siteContext) {}
 
     /** Installation-level currency whitelist (ISO 4217), upper-cased. */
     public static function systemEnabled(): array
     {
-        return static::system();
+        return static::system()['enabled'];
+    }
+
+    /** Installation-level fallback for a site that declares no default. */
+    public static function systemDefault(): string
+    {
+        return static::system()['default'];
     }
 
     public static function isSystemCurrency(string $currency): bool
@@ -42,7 +45,7 @@ class CurrencyResolver
         return in_array(strtoupper(trim($currency)), static::systemEnabled(), true);
     }
 
-    /** Fail at boot on a misshapen sn-support.currencies instead of on the first conversion. */
+    /** Fail at boot on a misshapen sn.support.currencies instead of on the first conversion. */
     public static function assertSystemConfig(): void
     {
         static::system();
@@ -51,13 +54,23 @@ class CurrencyResolver
     /** Base currency of the current site; fails without one. */
     public function default(): string
     {
-        return static::forSite($this->contextSite())['default'];
+        return $this->forCurrentSite()['default'];
     }
 
     /** Currencies the current site supports; fails without one. */
     public function enabled(): array
     {
-        return static::forSite($this->contextSite())['enabled'];
+        return $this->forCurrentSite()['enabled'];
+    }
+
+    /**
+     * Currencies of the current request site; fails without one.
+     *
+     * @return array{default: string, enabled: array<string>}
+     */
+    public function forCurrentSite(): array
+    {
+        return static::forSite($this->siteContext->requireSite('currency resolution'));
     }
 
     public function isSupported(string $currency): bool
@@ -110,17 +123,16 @@ class CurrencyResolver
     }
 
     /**
-     * Base currency of the site owning a data-space pair (a row's `scope_type` / `scope_id`).
-     * Null when the row carries no pair or no site owns it, so callers can fall back to the
-     * request context explicitly instead of silently guessing here.
+     * Base currency of the site a row belongs to (the row's `site` column).
+     * Unknown or missing sites return null so callers can fall back explicitly.
      */
-    public static function forScope(mixed $scopeType, mixed $scopeId): ?string
+    public static function forSiteKey(mixed $siteKey): ?string
     {
-        if (! is_string($scopeType) || $scopeType === '' || $scopeId === null) {
+        if (! is_string($siteKey) || $siteKey === '') {
             return null;
         }
 
-        $site = app(SiteRegistry::class)->siteOfScope($scopeType, (int) $scopeId);
+        $site = app(SiteRegistry::class)->get($siteKey);
 
         return $site === null ? null : static::forSite($site)['default'];
     }
@@ -136,19 +148,7 @@ class CurrencyResolver
      */
     public static function forSite(Site $site): array
     {
-        $config = $site->getOption('currencies');
-        $default = is_array($config) ? ($config['default'] ?? null) : null;
-
-        if (! is_string($default) || trim($default) === '') {
-            throw InvalidCurrencyException::missingSiteDefault($site->id());
-        }
-
-        $enabled = is_array($config) ? ($config['enabled'] ?? null) : null;
-
-        return static::normalizeSite([
-            'default' => $default,
-            'enabled' => is_array($enabled) && $enabled !== [] ? $enabled : static::systemEnabled(),
-        ], 'site ' . $site->id());
+        return static::normalizeSite($site->currencies(), 'site ' . $site->id());
     }
 
     /**
@@ -194,37 +194,39 @@ class CurrencyResolver
         return $site === null ? 'no current site' : 'site ' . $site->id();
     }
 
-    /** The bound site, or a hard failure: currency never comes from outside a site. */
-    protected function contextSite(): Site
-    {
-        return $this->siteContext->site()
-            ?? throw InvalidSiteException::noCurrentSite('currency resolution');
-    }
-
     /**
-     * Installation whitelist, validated: non-empty and every code an ISO 4217 currency.
+     * Installation currency block, validated: a default and a non-empty list of
+     * ISO 4217 codes, with the default inside the list.
      *
-     * @return array<string>
+     * @return array{default: string, enabled: array<string>}
      */
     protected static function system(): array
     {
         $config = SupportUtils::getCurrencyConfig();
 
         if (! is_array($config) || $config === []) {
-            throw InvalidCurrencyException::invalidSystemConfig('it needs a non-empty list of ISO 4217 codes');
+            throw InvalidCurrencyException::invalidSystemConfig('it needs a `default` and a non-empty `enabled` list of ISO 4217 codes');
+        }
+
+        $default = $config['default'] ?? null;
+        $enabled = $config['enabled'] ?? null;
+
+        if (! is_string($default) || trim($default) === '' || ! is_array($enabled) || $enabled === []) {
+            throw InvalidCurrencyException::invalidSystemConfig('it needs a string `default` and a non-empty `enabled` list');
         }
 
         $currencies = [];
 
-        foreach ($config as $currency) {
+        foreach ($enabled as $currency) {
             if (! is_string($currency)) {
-                throw InvalidCurrencyException::invalidSystemConfig('it must be a plain list of ISO 4217 codes, not a map');
+                throw InvalidCurrencyException::invalidSystemConfig('`enabled` must be a plain list of ISO 4217 codes');
             }
 
             $currencies[] = strtoupper(trim($currency));
         }
 
         $currencies = array_values(array_unique($currencies));
+        $default = strtoupper(trim($default));
 
         $iso = new ISOCurrencies;
 
@@ -235,6 +237,10 @@ class CurrencyResolver
             }
         }
 
-        return $currencies;
+        if (! in_array($default, $currencies, true)) {
+            throw InvalidCurrencyException::defaultNotEnabled($default, 'sn.support.currencies');
+        }
+
+        return ['default' => $default, 'enabled' => $currencies];
     }
 }

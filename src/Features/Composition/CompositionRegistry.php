@@ -4,6 +4,7 @@ namespace Wsmallnews\Support\Features\Composition;
 
 use Closure;
 use Illuminate\Support\Collection;
+use Wsmallnews\Support\Features\Site\Site;
 
 /**
  * Registry of composable content types and purpose slots, keyed by module (plugin id).
@@ -94,7 +95,8 @@ class CompositionRegistry
      * Prefer closure labels (fn () => __('...')) so translation happens at consumption time.
      *
      * A slot's `pageContext` closure resolves the object the calling PAGE is showing, so it
-     * receives the page's own scopeable — a slot declares no partition of its own.
+     * receives the page's own data space and the rendering site — a slot declares no
+     * partition of its own.
      *
      * @param  string  $module  Module id
      * @param  array<string, string|array{label: string|Closure, positions?: array, default?: string, layout_mode?: string, pageContext?: Closure}>  $purposes
@@ -216,33 +218,39 @@ class CompositionRegistry
     /**
      * @param  string  $module  Module id
      * @param  string  $type  Type key
+     * @param  Site  $site  Site the composition is being edited in
      * @param  array  $arguments  Passed to the closure form when applicable
      */
-    public function hasTypeForms(string $module, string $type, array $arguments = []): bool
+    public function hasTypeForms(string $module, string $type, Site $site, array $arguments = []): bool
     {
-        $forms = $this->getTypeForms($module, $type, $arguments);
+        $forms = $this->getTypeForms($module, $type, $site, $arguments);
 
         return $forms && count($forms) > 0;
     }
 
     /**
      * A type's form closure receives the caller's arguments plus the type's OWN declared
-     * suffixes, so a form shared by several registered types still queries the right
+     * partitions, so a form shared by several registered types still queries the right
      * partition for each of them.
      *
      * @param  string  $module  Module id
      * @param  string  $type  Type key
+     * @param  Site  $site  Site the composition is being edited in
      * @param  array  $arguments  Passed to the closure form when applicable
      * @return array Form schema
      */
-    public function getTypeForms(string $module, string $type, array $arguments = []): array
+    public function getTypeForms(string $module, string $type, Site $site, array $arguments = []): array
     {
         $typeInfo = $this->getType($module, $type);
 
         $forms = $typeInfo['forms'] ?? [];
 
         return $forms instanceof Closure
-            ? app()->call($forms, [...$arguments, ...CompositionRenderer::declaredSuffixes($typeInfo)])
+            ? app()->call($forms, [
+                ...$arguments,
+                'site' => $site,
+                ...CompositionRenderer::declaredPartitions($typeInfo),
+            ])
             : $forms;
     }
 }

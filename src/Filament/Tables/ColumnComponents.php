@@ -7,11 +7,10 @@ use Filament\Actions\Action;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Illuminate\Support\HtmlString;
-use Livewire\Component;
 use Money\Money;
 use Wsmallnews\Support\Contracts\HasSnIdentifiable;
 use Wsmallnews\Support\Enums\ContentType;
-use Wsmallnews\Support\Features\Money\PanelCurrency;
+use Wsmallnews\Support\Features\Money\CurrencyResolver;
 use Wsmallnews\Support\Helpers\FilamentModelHelper;
 
 use function Filament\Support\generate_href_html;
@@ -32,8 +31,7 @@ class ColumnComponents
             ->label($label ?? __('sn-support::support.table.column.money'))
             ->formatStateUsing(function ($state, TextColumn $column) use ($currency): ?string {
                 $code = $column->evaluate($currency)
-                    ?? $column->evaluate(fn (?Component $livewire = null): ?string => PanelCurrency::of($livewire))
-                    ?? sn_money()->defaultCurrency();
+                    ?? app(CurrencyResolver::class)->default();
 
                 if ($state instanceof Money) {
                     return sn_money()->format($state);

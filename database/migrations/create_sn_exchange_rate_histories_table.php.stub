@@ -13,6 +13,7 @@ return new class extends Migration
             $table->engine = 'InnoDB';
             $table->id();
             $table->unsignedBigInteger('exchange_rate_id')->comment('所属汇率ID');
+            $table->string('site', 40)->nullable()->index()->comment('站点');
             $table->string('source_currency', 3)->comment('源币种(ISO 4217)');
             $table->string('target_currency', 3)->comment('目标币种(ISO 4217)');
             $table->decimal('rate', 24, 10)->comment('1 源币种主单位 = rate 目标币种主单位');
@@ -21,6 +22,7 @@ return new class extends Migration
             $table->timestamp('fetched_at')->nullable()->comment('抓取时间');
             $table->timestamp('created_at')->nullable()->comment('记录时间');
 
+            $table->index('site');
             $table->index(['exchange_rate_id', 'created_at'], 'sn_exchange_rate_histories_rate_created_index');
         });
     }

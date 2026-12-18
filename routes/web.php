@@ -18,6 +18,6 @@ use Wsmallnews\Support\Support\Utils as SupportUtils;
 // robots.txt is deployment-level: it belongs to no site and no tenant.
 Route::middleware(['web'])->group(function (): void {
     if (SupportUtils::getSitemapConfig('enabled', true) === true) {
-        Route::get(SupportUtils::getSitemapConfig('robots_uri', 'robots.txt'), [SitemapController::class, 'robots'])->name('sn-support.robots');
+        Route::get(SupportUtils::getSitemapConfig('robots_uri', 'robots.txt'), [SitemapController::class, 'robots'])->name('sn.support.robots');
     }
 });

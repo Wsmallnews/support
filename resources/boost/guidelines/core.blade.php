@@ -1,6 +1,6 @@
 ## Support Package（wsmallnews/support）
 
-`wsmallnews/support` 是 Wsmallnews 生态的基础 Filament 插件包，为 cms、shop、user 等扩展包提供基类、工厂方法与注册表。命名空间根 `Wsmallnews\Support`，视图前缀 `sn-support`，配置 `config/sn-support.php`。
+`wsmallnews/support` 是 Wsmallnews 生态的基础 Filament 插件包，为 cms、shop、user 等扩展包提供基类、工厂方法与注册表。命名空间根 `Wsmallnews\Support`，视图前缀 `sn-support`，配置 `config/sn/support.php`。
 
 本文件只写**契约与速查**。用法与配置项见包内 `README.md`。
 
@@ -8,8 +8,8 @@
 
 1. **模型继承 `SupportModel`**，不要直接继承 `Illuminate\Database\Eloquent\Model`。
 2. **组件优先用工厂方法**（`FormComponents` / `FilterComponents` / `ActionComponents` / `ColumnComponents`），工厂已应用配置；用了工厂就不要再手写 `disk()` / `visibility()` 等默认值。
-3. **scopeable 资源**：模型继承 `SupportModel` 即带 `SiteScope`（记录访问器 + 三类查询入口）；Resource 查询经 `applyScopeToQuery()`（内部 `panelContext()`）；CreatePage 必须 `mutateFormDataBeforeCreate` 合并 scope。
-4. **scope_id 可以为 0**（表示该 scope_type 下的全局作用域），查询走 `forScopeable(['scope_type' => ..., 'scope_id' => 0])`，**禁止**手写 `where('scope_id', 0)` 绕过租户规则。
+3. **站点资源**：模型继承 `SupportModel` 即带 `BelongsToSite` + `BelongsToPartition`（`site` / `partition` 两列）；Resource 查询经 `applyScopeToQuery()`；CreatePage 必须 `mutateFormDataBeforeCreate` 写入 `site` 与 `partition`。
+4. **站点只有两轴**：`site`（由 panel 派生）与 `partition`（站内分区，默认 `main`）；没有 `scope_type` / `scope_id`，**禁止**手写 `where('site', ...)` 绕过租户规则。
 5. **枚举状态字段统一 `FormComponents::enumsToggleButtons()`**，禁止 Radio / Select 做状态字段；状态枚举必须实现 `HasColor` / `HasIcon` / `HasLabel` + `use EnumHelper`。
 6. **hardcode 中文 label 禁止**：一律走翻译 key（`<资源>_table.<field>` / `<资源>_form.<field>` / `<资源>_status.<case>`）。
 7. **`CanPagination` 已包含 `WithPagination`**，不要再单独 use `WithPagination`。
@@ -81,7 +81,7 @@ Resources/Xxxs/
 └── Tables/XxxsTable.php    # 静态 configure()
 ```
 
-- **BaseResource**：`getModel()` 必须走 `Utils::getModel()`（模型可经 `config('包名.models.xxx')` 替换，这是资源能被复用的前提）；标签用 `static::$xxx ?? 翻译key`；`form()` / `table()` 委托给 `Schemas` / `Tables`。
+- **BaseResource**：`getModel()` 必须走 `Utils::getModel()`（模型可经 `config('sn.{包名}.models.xxx')` 替换，这是资源能被复用的前提）；标签用 `static::$xxx ?? 翻译key`；`form()` / `table()` 委托给 `Schemas` / `Tables`。
 - **XxxResource**：只做 `getPages()` 与 `CanBeConfigured`（`$configurationClass` 与 scope 契约由 `BaseResource` 声明），不定义默认值。自定义资源继承 `BaseResource` 时只需 `use CanBeConfigured;`。
 - **Pages**：`$resource` 写死指向 final 类；具体页面用 `CanBeConfigured` 从注册声明取 scope（抽象 Base 不带 scope trait）。
 - **继承即自建 Pages**：其他包 `extends BaseResource` 时必须自建 Pages 并把 `$resource` 指向自己的类；不想自建就直接注册 `XxxResource::class` 并用插件 customProperties 覆盖 form / table。
@@ -136,52 +136,50 @@ return $table
 - 相同状态语义 → 相同颜色 + 相同图标。
 - 禁止 solid 常量与字符串图标；枚举结构：`enum X: string implements HasColor, HasIcon, HasLabel` + `use EnumHelper`。
 
-### SupportModel 与 SiteScope
+### SupportModel：站点（site）与分区（partition）
 
 ```php
 class Post extends SupportModel
 {
-    // siteContext() / panelContext() / forScopeable() / scopeTenant() / getModelLabel()
+    // use BelongsToSite, BelongsToPartition（SupportModel 已带）
+    // siteContext() / forSite() / tenant() / forTenant() / allTenants() / tenantAggregate()
 }
 ```
 
-- `scope_type` + `scope_id` 由模型 trait `Models\Concerns\SiteScope` 提供（记录访问器 `getScopeable()` / `getScopeType()` / `getScopeId()` 与查询入口）；`scope_id = 0` 表示该类型下的全局作用域（不用 Laravel 原生 morph，正是因为 0 不是可指向的记录）。
-- 没有 scope 列的模型（用户、会员）use `Models\Concerns\SiteBaseScope` 声明自己的数据空间是绑定站点的 base：`getScopeable()` 返回站点 base，没有站点上下文时抛 `InvalidSiteException`。由模型自己声明，调用方仍然只读 `getScopeable()`，不替它回落 base。
-- 查询入口按意图分三类：`siteContext($subScope = null)`（前台，从站点派生，无 site 抛异常）/ `panelContext($scopeable)`（面板，必传注册声明 scope）/ `forScopeable($scopeable, withTenant: true)`（显式，记录自身 scope、console/queue、跨 scope 嵌入；父记录已锁死租户的关联查询传 `withTenant: false`）。租户轴：`scopeTenant()` / `forTenant($id)` / `allTenants()` / `tenantAggregate()`。
-- Filament 侧：`RequiresConfiguration`（基类契约：未注册时 scope/module 抛可读异常）、`CanBeConfigured`（按注册声明解析 scope）、`HasPanelScopedType`（后台树页面的容器类型解析：scope + 租户只算一次，容器缺失且非管理模式时创建）、`Resources\Concerns\ScopedQueries`（`applyScopeToQuery()`；面板有 tenancy 时租户条件交给 Filament 的全局作用域，无 tenancy 时补 `whereNull(team_id)`）、`Resources\Concerns\Pages\ForwardsResourceScope`（页面把 scope 转发给所属资源）。
-- 公用全局资源（member、user）**不需要** scopeable；可能多份存在的资源（post、product、link）才用。
-- 资源 scope 配置错误直接抛 `InvalidScopeException`，不回落 `default`。
+- 行归属只有两列：`site`（站点 key，默认取派生它的 panel id，可在 `snSite()` 中用 `->key('main')` 固定）与 `partition`（站内分区，默认 `main`）。`scope_type` / `scope_id` 已整体删除，不得再出现在模型、迁移或配置里。
+- 站点由 panel 派生（`SiteRegistry::forPanel($panel)`），没有 `sn-sites.php`，零配置可用；`snSite(fn (SiteConfig $site) => $site->key('main'))` 可把站点 key 与 panel id 解耦，panel 改名后旧数据仍按同一 key 读取。panel 上下文里 site 必有、frontend 为 null。
+- 模型 `use BelongsToSite, BelongsToPartition`（`SupportModel` 已带）：创建时 `site` 为空则自动取当前 `SiteContext`。
+- 查询入口：`siteContext($partition = null)`（当前站点，可选分区）/ `forSite($siteKey, $partition, $withTenant)`（显式站点，也接受 `['site' => ..., 'partition' => ...]` 数据空间数组）/ 租户轴 `tenant()` / `forTenant($id)` / `allTenants()` / `tenantAggregate()`。**禁止**手写 `where('site', ...)` 绕过租户规则。
+- Filament 侧：`RequiresConfiguration`（未注册时 `getPartition()` 抛可读异常）、`CanBeConfigured`（partition/relatedPartition 由注册声明解析；站点读当前 `SiteContext`）、`Resources\Concerns\ScopedQueries`（`applyScopeToQuery()` 用上下文站点 + 注册分区，租户交给 Filament 全局作用域或补 `whereNull(team_id)`）、`Resources\Concerns\Pages\ForwardsResourceDataSpace`（页面把分区/关联分区转发给资源，`getDataSpace()` 直接返回 `['site' => ..., 'partition' => ...]` 供写入行数据合并）。
+- 公用全局资源（member、user）不按站点分表；只有需要多份实例的资源（post、product、link）才声明分区。
+- 配置错误直接抛 `InvalidSiteException` / `InvalidScopeException`，不回落 `default`。
 
-### 插件配置（CanBeConfigured）
+### 插件注册（RegistersSites）
 
-```php
-final class PostResource extends BaseResource
-{
-    use CanBeConfigured;
-}
-```
-
-`module_id` 由注册插件自动注入（注册即归属），手工声明会被覆盖。
-
-### 站点插件（RegistersSites）
-
-拥有前台站点的插件用 `RegistersSites`，必须先 `site()` 再 `resources()/pages()`，每个站点各生成一份配置：
+插件的资源/页面注册到 panel 的站点，每个组件注册一次；插件在这里声明的只是**前端入口**与**分区**：
 
 ```php
 CmsPlugin::make()
-    ->site('main', fn (SiteConfig $site) => $site->prefix('cms'))
-    ->resources([PostResource::class, [PostResource::class, ['key' => 'vip', 'scope_suffix' => 'vip']]])
-    ->pages([FooterNavigationPage::class]);   // 子 scope 由类的 getScopeSuffix() 自述
+    ->frontend(fn (FrontendConfig $f) => $f
+        ->prefix('cms')
+        ->domain('a.example.com')
+        ->options(['feed' => ['enabled' => false], 'search' => ['display' => 'page']]))
+    ->resources([
+        PostResource::class,
+        [LinkResource::class, ['key' => 'footer', 'partition' => 'footer']],
+    ])
+    ->pages([FooterNavigationPage::class]);
 ```
 
-- 条目三形态：裸类名 / `Class => [overrides]` / `[Class, [overrides]]`。只有元组能表达"同一个类在本站点的第二份实例"，且必须自带 `key` 与 `scope_suffix`。
-- 配置 key 按 `panelId-pluginId-siteKey-class` 派生；同一站点内 `(class, key)` 重复抛，不同类可共用 key（Filament 按 `[class][key]` 查找）。`resources()`/`pages()` 多次调用是追加。
-- **条目禁止 `scopeable` / `scope_type` / `scope_id`**：pair 只能由站点派生（`{site.scopeType}::{suffix}`），suffix 只负责命名分区。
-- **跨资源读取用 `related_scope_suffix`**：条目可配 `['composition' => 'post']`（key 由调用方约定，Page 绑定编排固定用 `composition`）；读取时用「站点基础 scope + 该后缀」，未配置的 key 回退站点基础 scope，后缀未注册时查询为空、不抛异常。
-- 站点显式 `scopeable()` 必须带插件 id 前缀；非 aggregate 站点的 `(scope_type, scope_id)` 在 `SiteRegistry` 全局唯一，跨插件重复注册期抛。
-- 站点级后台默认值用 `$site->panelDefaults([...])`，优先级 `条目 overrides > 站点 panelDefaults > 模块 panel_register.global_default`；`navigation_group` 多站点时以 site label 兜底。
+- `frontend()`：`frontend(?Closure $configure)`；可配置 `domain` / `prefix` / `routeNamePrefix` / `middleware` / `authGuard` / `authUserType` / `routable` / `label` / `option()` / `options()`。一个插件在一个站点只有一个前端入口；不同插件各有自己的入口（cms 的 `/cms`、shop 的 `/shop`），按 host + 最长路径前缀匹配。模块自己的行为配置放在这里，`Site::getFrontendOption($module, $name, $default)` 读取时优先该 frontend 的 options，再回落模块 config 的 `options`。
+- 条目三形态：裸类名 / `Class => [overrides]` / `[Class, [overrides]]`。同一个类要多份实例时必须自带 `key`（不同路由/不同分区）。
+- 配置 key 由插件 id + 类名或显式 `key` 派生；同一 panel 内 `(class, key)` 重复、slug 重复都会注册期抛。
+- **条目只允许 `partition`，不允许 `site` / `scope_type` / `scope_id`**：站点永远是 panel 的，分区只负责在站内命名数据切片。
+- 跨资源读取用 `related_partition`（如 `['composition' => 'post']`）；未配置的 key 回退自身分区，声明的分区不存在则查询为空。
+- 后台默认值优先级：条目 `overrides` > 插件 `defaultNavigationGroup()`；多站点靠 panel 各自的 site label 区分。
 
-### 注册表速查（存储 `module => siteId`；读取只传 `Site`，module 由 `$site->pluginId` 派生）
+
+### 注册表速查（存储 `module => siteId`；读取必须显式传 `$module` + `Site`）
 
 | 能力 | 入口 | 主要方法 |
 |---|---|---|
@@ -195,10 +193,10 @@ CmsPlugin::make()
 
 要点：
 
-- 一个站点只有一个模块：写入的 `$module` 必须等于 `$site->pluginId`（`AssertsSiteOwnership`），读取只传 `Site`。
+- 一个站点可以挂多个模块：注册按 `module + site` 分区，读取同样先传 `$module`、再传 `Site`（如 `Search::search($module, $site, $query)`）。注册表不会从站点或 preferred frontend 反推模块，调用处必须知道归属并显式传入。
 - 注册表都要求模块 id 已登记（`ModuleRegistry`），拼错 id 应当报错而不是静默失效。
 - **同一站点同名流重复注册 = 整条覆盖**（Feed 的 name 是 URL 段）。
-- 内容变更后主动调 `Sitemap::flush($site)` / `Feed::flush()`（缓存键含租户、站点、请求 host）。
+- 内容变更后主动调 `Sitemap::flush($module, $site)` / `Feed::flush()`（缓存键含租户、站点、请求 host、模块）。
 - **Search 来源的 `url` 只能由注册方提供**，默认无链接——前端搜索永不产生后台 panel 地址。
 - 相同 key 重复注册 = 覆盖（应用可借此替换包内置来源）。
 
@@ -207,32 +205,32 @@ CmsPlugin::make()
 - 存储：数据库一律存**最小货币单位整数**（分），列 `unsignedBigInteger`；JSON 金额明细（`amount_fields` 等）同样存整数分。
 - 代码里的金额一律是 `Money\Money`（moneyphp/money），经 `sn_money()`（`MoneyManager`）构造与运算：`fromMinor(int, $currency)`（分）、`fromDecimal('10.00', $currency)`（表单十进制，超出币种位数四舍五入）；**禁止**把字符串/浮点直接传给运算方法，`of()` 只接受 `Money|int`。
 - 运算：`add` / `subtract` / `sum`（同币种，混币种抛 `SupportException`）、`multiply($money, int|'0.85', $rounding)`（数量或比例，只取整一次）、`allocate()`（余数分配，总额不丢分）；**禁止**浮点运算后入库。
-- 币种来源：**只有站点**。安装级 `sn-support.currencies` 是纯白名单列表（没有 `default`），只做两件事：校验站点声明的币种、生成汇率同步的币对。站点币种块 `default` + `enabled`：站点 `options.currencies` 整块 > 所属模块 `options.currencies` 整块，`default` **必填**（站点/模块都没声明则启动失败，不做全局兜底），`enabled` 省略时回落白名单，两者都必须落在白名单内。业务包注册站点时在 `SiteRegistry::register()` 内即校验（`CurrencyResolver::forSite()`）。需要当前站点币种/列表用 `app(CurrencyResolver::class)->default()` / `enabled()` / `assertSupported()`，无站点即抛 `InvalidSiteException`，不要自己读配置拼链。
-- 转换器：单值列 `MoneyCast::class.':currency'` 绑定行内币种列（仅为**单据快照**表：订单、支付、退款）；没有绑定列的 `MoneyCast::class` 优先按行的数据空间（`scope_type`/`scope_id` → `CurrencyResolver::forScope()`）取站点默认币种，行不在任何站点内才用当前上下文（无上下文即抛错）。JSON 金额集合用 `MoneyFieldsCast::class.':currency'`。读出一律 `Money`；写入只接受 `Money` 或整数分，十进制字符串会抛异常——表单必须经 `FormComponents::money()` 先转 `Money`。
+- 币种来源：**只有站点**。安装级 `sn.support.currencies` 是 `default` + `enabled`：`enabled` 做白名单（校验站点声明、生成汇率同步币对），`default` 只在站点没有声明默认币种时兜底。站点币种块 `default` + `enabled`：站点 `options.currencies` 整块 > 所属模块 `options.currencies` 整块，`enabled` 省略时回落安装级白名单，两者都必须落在白名单内，`default` 必须属于 `enabled`。业务包注册站点时在 `SiteRegistry::register()` 内即校验（`CurrencyResolver::forSite()`）。需要当前站点币种/列表用 `app(CurrencyResolver::class)->default()` / `enabled()` / `assertSupported()`，无站点即抛 `InvalidSiteException`，不要自己读配置拼链。
+- 转换器：单值列 `MoneyCast::class.':currency'` 绑定行内币种列（仅为**单据快照**表：订单、支付、退款）；没有绑定列的 `MoneyCast::class` 优先按行的数据空间（`site` → `CurrencyResolver::forSiteKey()`）取站点默认币种，行不在任何站点内才用当前上下文（无上下文即抛错）。JSON 金额集合用 `MoneyFieldsCast::class.':currency'`。读出一律 `Money`；写入只接受 `Money` 或整数分，十进制字符串会抛异常——表单必须经 `FormComponents::money()` 先转 `Money`。
 - 定价表不带 `currency` 列：商品、规格、附加项、优惠券、运费等可编辑的定价对象，主表金额列一律是**站点默认币种**的裸金额（`sn_products.currency` / `sn_product_extras.currency` 已因此删除）；只有订单、支付、退款这类需要固化交易币种的单据才自带 `currency`。
 - 多币种定价：定价对象 use `HasPrices`，专属价存 `sn_prices`，一行 = 一个字段（`priceable` 多态 + `currency` + `field` + `amount`），主表价格列是站点默认币种的价格。**trait 只认「字段名 + 值」，不认识 `price` / `original_price` 等具体名字**，调用处必须显式传字段与币种：`setSpecific($currency, $field, Money)`、`setSpecifics($currency, [field => Money|null])`（null = 删行）、`specific($currency, $field)`、`forgetSpecific($currency, ?$field)`。金额币种必须等于行币种，否则抛 `SupportException`。按币种取价用单字段报价 `Pricer::quote($owner, $baseMoney, $currency, $field)`（专属价 > 同币种原价 > 按汇率换算一次，返回 `FieldQuote` 含 `amount`/`rate`/`converted`/`specific`），多字段用 `quoteMany()`；配对与回落链由调用方服务编排。字段级回落：某字段无专属价就按汇率换算，留空 = 删行，不保存换算参考价。定价对象之间默认互不回落（规格组合自己定价）。
 - 登记与后台页：需要专属价的模型由所属包在 `packageRegistered()` 用 `PriceableRegistry::register(Priceable::make(模型)::class)->label()->query()->groups([...]))` 登记（主体 → `PriceGroup` 价格组 → `PriceField(name, label, column, ?base)` 字段）；每个主体继承 `BaseCurrencyPricingResource` 建一个资源，随所属包的 Bundle 注册。业务包自己的表单和列表里不要出现币种切换。
-- 后台币种：面板没有站点上下文，`FormComponents::money()` / `ColumnComponents::moneyColumn()` 未显式传 `currency` 时经 `PanelCurrency::of($livewire)` 从页面资源的 `getSite()` 取站点币种；不在资源页时退回上下文默认，而此时没有站点会直接抛错（不再借用系统币种）。非组件逻辑（区间筛选、手工比较）自己显式取 `CurrencyResolver::forSite($resource::getSite())`。
+- 后台币种：面板就是一个站点，`ResolvePanelSiteContext` 已绑定 `SiteContext`；`FormComponents::money()` / `ColumnComponents::moneyColumn()` 未显式传 `currency` 时直接读 `app(CurrencyResolver::class)->default()`，无站点上下文直接抛错（不再借用系统币种）。非组件逻辑（区间筛选、手工比较）同样用 `app(CurrencyResolver::class)->default()`；不要写 `forSite(app(SiteContext::class)->requireSite())['default']`。明确持有 `Site` 时用 `forSite($site)`，按行的 `site` 列用 `forSiteKey($row->site)`。
 - 站点默认币种变更：不做自动检测/拦截（无缓存指纹、无中间件、无启动期校验）；只保留手动命令 `sn-support:change-base-currency --site=ID|--all --from=旧币种`，只换算经 `PriceField::column` 登记的列，**不幂等**（没有指纹，重复执行会重复换算）。**凡是裸存站点默认币种金额的列都必须登记**，否则换算命令不会处理。
 - 汇率：表 `sn_exchange_rates`（每个有序币对一行）是汇率的唯一来源，`sn-support:exchange-rate:sync` 按来源抓取并维护 `currencies.enabled` 之间的全部币对，每次新值追加到 `sn_exchange_rate_histories`；后台手工维护的行（`is_manual`）同步不覆盖。查不到汇率抛 `SupportException`，没有静态配置兜底；抓取来源经 `ExchangeRateProviderManager::extend()` 注册。读取不可替换：业务包不要绕过这张表自带汇率来源。`exchangeRate()` / `convertMinor()` / `convert()` 只按系统启用货币 `currencies.enabled` 校验货币代码（不通过抛 `InvalidCurrencyException`）；站点是否开放某个货币由调用方先用 `CurrencyResolver::assertSupported()` 校验。换算结果落库时把用到的汇率一起快照，回退按快照算。
 - 展示只走 `format($money)` / `symbol()` / `formatParts($money)`，全部只接受 `Money`；符号与千分位禁止入库。后台表单用 `FormComponents::money()`（真实金额输入 + 币种符号前缀），表格用 `ColumnComponents::moneyColumn()`，前台强调金额用 `<x-sn-support::amount>`（只接受 `Money`）。
 
 ### Livewire 基础设施
 
-- `Livewire\Base`：`$this->transaction(fn () => ...)` 带 Halt 感知；`$this->halt()` 停止并回滚；`getAuthUser()` 直接读站点认证身份（无需 trait）。
+- `Livewire\Base`：`getAuthUser()` 直接读站点认证身份（无需 trait）；**没有**事务助手，需要事务的组件自己调 `DB::transaction()`（前台没有 panel，不能用 Filament 的 `CanUseDatabaseTransactions`）。
 - Traits：`HasProperties`、`HasContentType`、`HasAuth`（可 `:auth-user` 注入，trait 方法覆盖 Base 的读取，props 优先、站点兜底）、`CanPagination`（scroll / paginator / manual）、`CanBeContained`、`HasCustomRoutes`（`$customRoutes['detail' => 'posts.show']` + `routeUrl()/routeName()`，调用方注入路由名）、`ScopedBySite`（`#[Locked]` 快照 + 站点派生 + 站点配置读取）。
-- `HasPanelScopeable`：面板内嵌组件（Page / Widget / 嵌套组件）用 `#[Locked] ?array $scopeable` 接收宿主传的数据空间；`panelScopeable()` 在缺失时抛 `InvalidScopeException`（面板无 `SiteContext`，不猜 scope）。
-- `ScopedBySite` 的分区：`$scopeSuffix` 选择站点已声明的子 scope（null = 站点 base）；类声明了 `getScopeSuffix()` 时实例只能重复该值，传别的直接抛。关联资源用 `$relatedScopeSuffix`（`关联key => suffix`）配 `getRelatedScopeable($key)`：未声明回落站点 base，声明了但 suffix 未注册直接抛。
-- `HasScopedType`：类型容器解析（`Categoryable` / `Navigationable` 的底座）。宿主用 `typeScopeable()` 决定数据空间，默认 `getBaseScopeable()`；类型每请求只查一次、不进 Livewire 快照，`scopedType()` 断言容器与行同 scope 后再返回查询条件。
-- 组件配置按站点读取：`$this->siteOption($path, $default, $owner = null)`（站点 options > 模块 config > `$default`）。`$owner` 三态：`null` = 组件所属模块（`getOwnerModule()` 经 `ModuleRegistry` 按命名空间反查）、`false` = 不要模块兜底（只认站点值）、字符串 = 指定模块。不存在“消费模块” `:module` 上下文。
+- `ScopedBySite`：`#[Locked]` 快照 `partition` / `relatedPartition` + `site()` / `siteKey()` / `partition()` / `partitionOf($related)` / `getFrontendOption()`。组件不接收“站点”参数，站点只来自 `SiteContext`；Livewire 更新由持久化站点中间件恢复上下文，组件不再快照 `siteId` / `tenantId`。`snRoute()` **不在** `ScopedBySite`：只有 cms / shop 的页面级 `Livewire\Base` 提供，公共组件用 `HasCustomRoutes` 注入路由名。
+- `HasScopedType`：类型容器解析（`Categoryable` / `Navigationable` 的底座）。宿主用 `typePartition()` 决定容器分区，默认组件自身 `partition()`；类型每请求只查一次、不进 Livewire 快照，`scopedType()` 断言容器与行同 site + partition 后再返回查询条件。
+- 组件配置按模块 frontend 读取：`$this->getFrontendOption($path, $default, $owner = null)`（当前模块 frontend options > 模块 config options > `$default`）。`$owner` 三态：`null` = 组件所属模块（`getOwnerModule()` 经 `ModuleRegistry` 按命名空间反查）、`false` = 只认 frontend 值、字符串 = 指定模块。
 - `HasColumns`（`Concerns\HasColumns`）提供响应式列配置，但 HTML 布局仍写在视图里。
 
 ### 面板小部件（Filament Widget）
 
-- 面板没有站点上下文（`SiteContext` 只在前台路由组生效），Widget 也不能从记录的 scope 反推站点。站点由渲染它的页面/资源用 `siteId` props 传入。
-- 写法：继承 `Filament\Widgets\Base`（已 use `Concerns\ResolvesSite`），或直接 use 该 trait（已有别的基类时，如 cms 导航 Widget）。trait 提供 `#[Locked] public ?string $siteId` + `getSite()`（查 `SiteRegistry`）。
-- 宿主在 `getHeaderWidgets()` / `getFooterWidgets()` 里传：`CommentWidget::make(['siteId' => static::getResource()::getSite()?->id()])`，视图写 `<livewire:... :site-id="$siteId" />`。Widget 还要按数据空间查询时，同时传 `'scopeable' => static::getResource()::getScopeable()`（`HasPanelScopeable`），由 Widget 视图继续往下传给内嵌组件。
-- 禁止在 Widget 里 `SiteContext::run()` 或读 `SiteUtils`；记录级数据用 `panelContext($scopeable)`，租户由 `scopeTenant()` 收口。`siteId` 必须 `#[Locked]`，否则客户端可把 Widget 指向别的站点。
+- 面板的站点由 `ResolvePanelSiteContext` 中间件在请求进入时绑定（site = panel，frontend = null），并已注册为 Livewire 持久化中间件；Widget 直接用 `app(SiteContext::class)->site()`；记录级数据仍用 `siteContext($partition)` / `forSite(...)`，租户由 `tenant()` 收口。
+- 面板请求的模块归属读 `app(SiteContext::class)->panelModule()`（由当前 resource/page 配置推导，dashboard/auth 为 null）；需要可生成前台 URL 的入口读 `panelFrontend()`。两者都存在时，`frontend()` 仍然保持 `null`，不要用 panel 的模块替代前台语义。
+- 写法：继承 `Filament\Widgets\Base`，或直接继承 `Filament\Widgets\Widget`；不要再从页面传 `siteId`，也不要在 Widget 中查 `SiteRegistry`。
+- 需要模块归属（如导航路由选项）时，宿主 page 传 `moduleId`，Widget use `Concerns\ResolvesWidgetModule`；不要在 Widget 里静态查 resource 推断模块。
+- 需要站点时读上下文：`app(SiteContext::class)->site()` / `requireSite()`；上下文由面板中间件保证存在。
 
 ### 操作者与目标实体接口
 
@@ -249,10 +247,10 @@ CmsPlugin::make()
 
 ### 多租户
 
-- 中间件 `ResolveSiteContext`（别名 `sn-resolve-site-context`）已注册为全局 Livewire 持久中间件：一遍解析站点与租户（先站点，租户只在 `tenant` 模式的站点上解析）。`tenant_model` 恒有值（默认 `Models\Team`），是否租户由**站点模式**（前台）或**面板 tenancy**（后台）决定，不由配置开关决定。
+- 中间件 `ResolveSiteContext`（别名 `sn-resolve-site-context`）已注册为全局 Livewire 持久中间件：一遍解析站点与租户（先站点，租户只在 `tenant` 模式的站点上解析）。后台的 `ResolvePanelSiteContext` 同样已注册为持久中间件，Livewire 更新时会恢复 panel 的 site / tenant。`tenant_model` 恒有值（默认 `Models\Team`），是否租户由**站点模式**（前台）或**面板 tenancy**（后台）决定，不由配置开关决定。
 - 基础租户模型 `Models\Team`（`teams` 表：`name` / `avatar_url` / `slug` / `status` / `options`，实现 `HasAvatar` + `HasName`）；**推荐宿主继承后**把 `tenant_model` 指向子类，再补 `users()` 等业务关系。状态枚举 `Enums\TeamStatus`（`enabled` / `disabled`）。
 - 辅助函数：`current_tenant()`（面板取 Filament 租户，前台取 `SiteContext::tenant()`，`?->getKey()` 取 id）/ `is_in_panel()` / `sn_route()`（仅对 `{tenant:slug}` 路由补参数；缺租户直接抛异常，非 slug 绑定也抛异常）。租户查询 scope：`scopeTenant()` 按当前上下文（站点模式 / 面板 tenancy）严格过滤，显式跨租户用 `allTenants()`，指定租户用 `forTenant($id)`。
-- 站点设置仓库 `Tenant\Settings\Repositories\DatabaseSettingsRepository`（表 `sn_site_settings`）：行按站点 scope pair + 租户分区（`team_id IS NULL` = 平台行），无站点上下文 fail-closed；宿主 `config/settings.php` 必须注册 `site_database` 仓库（support 启动期校验，缺失直接抛），`SettingsRepositoryGuard::assertRegistered()`。
+- 站点设置仓库 `Tenant\Settings\Repositories\DatabaseSettingsRepository`（表 `sn_site_settings`）：行按站点 `site` + 租户（`team_id IS NULL` = 平台行），无站点上下文 fail-closed；宿主 `config/settings.php` 必须注册 `site_database` 仓库（support 启动期校验，缺失直接抛），`SettingsRepositoryGuard::assertRegistered()`。
 - `media-library` 的 `media_observer` 必须换成 support 的实现，否则删记录会连带删文件。
 
 ### 站点认证（SiteContext）
@@ -288,7 +286,7 @@ CmsPlugin::make()
 
 | 接口 | 用途 |
 |---|---|
-| `Utils::getConfig()` | 读 `sn-support` 配置 |
+| `Utils::getConfig()` | 读 `sn.support` 配置 |
 | `Utils::getModel($name, $throw = true)` | 读模型类名，`false` 时允许 null |
 | `Utils::getContentModel()` / `getCompositionModel()` / `getPageModel()` / `getScheduledTaskModel()` | 各模型类名 |
 | `Utils::getFilesystemDisk()` | 磁盘，回落到 Filament 默认盘 |
@@ -318,7 +316,7 @@ CmsPlugin::make()
 ### 常见错误
 
 - 用工厂方法后又手动 `->disk()` / `->visibility()` —— 重复且会被配置覆盖。
-- 用 `where('scope_id', 0)` 查全局作用域 —— 用 `forScopeable(['scope_type' => ..., 'scope_id' => 0])`（同时带租户规则）。
+- 用 `where('site', ...)` 手拼站点条件 —— 用 `siteContext($partition)` / `forSite($site, $partition)`（同时带租户规则）。
 - `Utils` 全部是静态方法，不要 `new Utils`。
 - `Utils::getModel()` 默认抛异常，可选模型要传 `false`。
 - 覆盖 `ActivityLogs\BaseResource::getEloquentQuery()` —— 除非清楚 causer 上的租户全局作用域逻辑。

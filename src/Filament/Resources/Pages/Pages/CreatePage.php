@@ -3,12 +3,12 @@
 namespace Wsmallnews\Support\Filament\Resources\Pages\Pages;
 
 use Filament\Resources\Pages\CreateRecord;
-use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceScope;
+use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceDataSpace;
 use Wsmallnews\Support\Filament\Resources\Pages\PageResource;
 
 class CreatePage extends CreateRecord
 {
-    use ForwardsResourceScope;
+    use ForwardsResourceDataSpace;
 
     protected static string $resource = PageResource::class;
 
@@ -20,8 +20,8 @@ class CreatePage extends CreateRecord
      */
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        // Merge the scope parameters
-        $data = array_merge($data, static::getScopeable());
+        // Merge the data space
+        $data = array_merge($data, static::getDataSpace());
 
         return parent::mutateFormDataBeforeCreate($data);
     }

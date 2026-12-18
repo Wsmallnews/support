@@ -11,7 +11,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\HtmlString;
 use InvalidArgumentException;
-use Wsmallnews\Support\Features\Site\Concerns\AssertsSiteOwnership;
 use Wsmallnews\Support\Features\Site\Site;
 use Wsmallnews\Support\Features\Site\SiteRegistry;
 use Wsmallnews\Support\Http\Controllers\SitemapController;
@@ -21,14 +20,11 @@ use Wsmallnews\Support\Support\Utils as SupportUtils;
  * Sitemap and robots registry: modules register URL sources and disallow rules,
  * support exposes the endpoints. See the Sitemap section of the README.
  *
- * Storage stays keyed by module then site. A site's sitemap belongs to exactly one
- * module (the plugin that owns the site), so writes keep the module argument
- * (ownership is asserted) while reads take only the site and derive the module.
+ * Storage is keyed by module then site. A site may host several frontends, so
+ * reads require the module explicitly; the registry never guesses an owner.
  */
 class SitemapRegistry
 {
-    use AssertsSiteOwnership;
-
     /**
      * @var Collection<string, array<string, mixed>> module => robots rules
      */
@@ -58,7 +54,6 @@ class SitemapRegistry
     /** Declare options for one site (merged shallowly, later calls win). Chainable. */
     public function config(string $module, array $config, Site $site): static
     {
-        $this->assertOwnership($module, $site);
 
         $sites = $this->configs->get($module, collect());
         $sites->put($site->id(), array_merge($sites->get($site->id(), []), $config));
@@ -70,7 +65,6 @@ class SitemapRegistry
     /** Register one URL source for a site. Chainable. */
     public function register(string $module, array $source, Site $site): static
     {
-        $this->assertOwnership($module, $site);
         $this->assertSource($source, $site);
 
         $sites = $this->sources->get($module, collect());
@@ -98,13 +92,13 @@ class SitemapRegistry
         return $this;
     }
 
-    /** Register the site sitemap endpoint. Must be called inside the site route group. */
+    /** Register the module's site sitemap endpoint. Must be called inside the site route group. */
     public function routes(string $module, Site $site): void
     {
-        $this->assertOwnership($module, $site);
 
         Route::get('sitemap.xml', [SitemapController::class, 'sitemap'])
             ->defaults('sitemap_site', $site->id())
+            ->defaults('sitemap_module', $module)
             ->name('sitemap');
     }
 
@@ -115,23 +109,23 @@ class SitemapRegistry
     /**
      * @return Collection<int, array<string, mixed>>
      */
-    public function getSources(Site $site): Collection
+    public function getSources(string $module, Site $site): Collection
     {
-        return $this->sources->get($this->siteModule($site), collect())->get($site->id(), collect());
+        return $this->sources->get($module, collect())->get($site->id(), collect());
     }
 
-    /** Read the site's sitemap options (owning module derived from the site). */
-    public function getConfig(Site $site, ?string $key = null, mixed $default = null): mixed
+    /** Read the module's sitemap options on one site. */
+    public function getConfig(string $module, Site $site, ?string $key = null, mixed $default = null): mixed
     {
-        $config = (array) $this->configs->get($this->siteModule($site), collect())->get($site->id(), []);
+        $config = (array) $this->configs->get($module, collect())->get($site->id(), []);
 
         return $key === null ? $config : ($config[$key] ?? $default);
     }
 
-    /** Resolve in order: site declaration, global sn-support.sitemap.*, then $default. */
-    public function resolveConfig(Site $site, string $key, mixed $default = null): mixed
+    /** Resolve in order: module declaration, global sn.support.sitemap.*, then $default. */
+    public function resolveConfig(string $module, Site $site, string $key, mixed $default = null): mixed
     {
-        return $this->getConfig($site, $key)
+        return $this->getConfig($module, $site, $key)
             ?? SupportUtils::getSitemapConfig($key, $default);
     }
 
@@ -139,14 +133,14 @@ class SitemapRegistry
      * ---------- Rendering ----------
      */
 
-    /** Render the site sitemap XML (cached as a whole). */
-    public function render(Site $site): HtmlString
+    /** Render the module's sitemap XML on the site (cached as a whole). */
+    public function render(string $module, Site $site): HtmlString
     {
-        // TTL chain: site sitemap.* > sn-support.sitemap.cache_ttl
-        $ttl = (int) $this->resolveConfig($site, 'cache_ttl', 3600);
+        // TTL chain: site sitemap.* > sn.support.sitemap.cache_ttl
+        $ttl = (int) $this->resolveConfig($module, $site, 'cache_ttl', 3600);
         $xml = $ttl <= 0
-            ? $this->compile($site)
-            : Cache::remember($this->cacheKey($site), $ttl, fn (): string => $this->compile($site));
+            ? $this->compile($module, $site)
+            : Cache::remember($this->cacheKey($module, $site), $ttl, fn (): string => $this->compile($module, $site));
 
         return new HtmlString($xml);
     }
@@ -173,29 +167,38 @@ class SitemapRegistry
 
         $lines[] = '';
 
-        // One Sitemap line per registered frontend site (there is no root sitemap).
-        foreach (app(SiteRegistry::class)->all() as $site) {
-            if (! $site->routable) {
-                continue;
-            }
+        // One Sitemap line per registered module frontend (there is no root sitemap).
+        // Sources already know their module; the frontend supplies the route name,
+        // so a site hosting several frontends never advertises a guessed one.
+        $sites = app(SiteRegistry::class);
 
-            $routeName = $site->routeNamePrefix . 'sitemap';
-            $route = app('router')->getRoutes()->getByName($routeName);
+        foreach ($this->sources as $module => $moduleSites) {
+            foreach ($moduleSites->keys() as $siteId) {
+                $site = $sites->get((string) $siteId);
+                $frontend = $site?->frontend($module);
 
-            // Path-tenant sites need a concrete tenant in the URL; root robots cannot
-            // know it, so only parameterless sitemap routes are advertised here.
-            if ($route && $route->parameterNames() === []) {
-                $lines[] = 'Sitemap: ' . sn_route($routeName);
+                if ($frontend === null || ! $frontend->routable) {
+                    continue;
+                }
+
+                $routeName = $frontend->routeName('sitemap');
+                $route = app('router')->getRoutes()->getByName($routeName);
+
+                // Path-tenant sites need a concrete tenant in the URL; root robots cannot
+                // know it, so only parameterless sitemap routes are advertised here.
+                if ($route && $route->parameterNames() === []) {
+                    $lines[] = 'Sitemap: ' . sn_route($routeName);
+                }
             }
         }
 
         return implode("\n", array_values(array_unique($lines))) . "\n";
     }
 
-    /** Drop the cached sitemap of one site. */
-    public function flush(Site $site): static
+    /** Drop the cached sitemap of one module on one site. */
+    public function flush(string $module, Site $site): static
     {
-        Cache::forget($this->cacheKey($site));
+        Cache::forget($this->cacheKey($module, $site));
 
         return $this;
     }
@@ -205,23 +208,23 @@ class SitemapRegistry
      */
 
     /** Cache key carries tenant, site, host and module, so entries never bleed across contexts. */
-    protected function cacheKey(Site $site): string
+    protected function cacheKey(string $module, Site $site): string
     {
         $tenant = current_tenant()?->getKey() ?? 'global';
         $host = request()->getHost();
 
-        return 'sn-support:sitemap:' . $tenant . ':' . $site->id() . ':' . $host . ':' . $this->siteModule($site);
+        return 'sn-support:sitemap:' . $tenant . ':' . $site->id() . ':' . $host . ':' . $module;
     }
 
-    /** Build the XML from the site's registered sources (uncached, runs every urls closure). */
-    protected function compile(Site $site): string
+    /** Build the XML from the module's registered sources (uncached, runs every urls closure). */
+    protected function compile(string $module, Site $site): string
     {
         $lines = [
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
         ];
 
-        foreach ($this->getSources($site) as $source) {
+        foreach ($this->getSources($module, $site) as $source) {
             foreach (($source['urls'])() as $url) {
                 $loc = e($url['loc'] ?? '');
                 if (blank($loc)) {

@@ -2,18 +2,21 @@
 
 namespace Wsmallnews\Support\Livewire;
 
-use Closure;
-use Filament\Pages\Concerns\CanUseDatabaseTransactions;
-use Filament\Support\Exceptions\Halt;
 use Livewire\Component;
-use Throwable;
 use Wsmallnews\Support\Contracts\HasSnIdentifiable;
 use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Livewire\Concerns\ScopedBySite;
 
+/**
+ * Site-bound base of every frontend component.
+ *
+ * There is no transaction helper here on purpose: a component that needs one
+ * wraps the work in DB::transaction() itself, the same call a console command or
+ * a job makes. Filament's CanUseDatabaseTransactions would tie the switch to the
+ * current panel, which a frontend page does not have.
+ */
 class Base extends Component
 {
-    use CanUseDatabaseTransactions;
     use ScopedBySite;
 
     /**
@@ -26,53 +29,5 @@ class Base extends Component
         $user = app(SiteContext::class)->getAuthUser();
 
         return $user instanceof HasSnIdentifiable ? $user : null;
-    }
-
-    /**
-     * Run the callback in a database transaction when $hasDatabaseTransactions is on. A Halt
-     * exception rolls back or commits as it asks; any other exception rolls back and rethrows.
-     *
-     * @param  Closure  $callback  Work to run inside the transaction
-     * @return mixed The callback result
-     *
-     * @throws Throwable When the transaction fails, after rolling back
-     */
-    public function transaction(Closure $callback): mixed
-    {
-        if (! $this->hasDatabaseTransactions()) {
-            return $callback();
-        }
-
-        try {
-            $this->beginDatabaseTransaction();
-
-            $result = $callback();
-        } catch (Halt $exception) {
-            $exception->shouldRollbackDatabaseTransaction() ?
-                $this->rollBackDatabaseTransaction() :
-                $this->commitDatabaseTransaction();
-
-            return null;
-        } catch (Throwable $exception) {
-            $this->rollBackDatabaseTransaction();
-
-            throw $exception;
-        }
-
-        $this->commitDatabaseTransaction();
-
-        return $result;
-    }
-
-    /**
-     * Throw a Halt exception to stop execution, optionally rolling back the transaction.
-     *
-     * @param  bool  $shouldRollbackDatabaseTransaction  Whether to roll back
-     *
-     * @throws Halt
-     */
-    protected function halt(bool $shouldRollbackDatabaseTransaction = false): void
-    {
-        throw (new Halt)->rollBackDatabaseTransaction($shouldRollbackDatabaseTransaction);
     }
 }

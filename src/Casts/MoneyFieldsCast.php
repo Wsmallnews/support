@@ -8,7 +8,6 @@ use InvalidArgumentException;
 use Money\Currency;
 use Money\Money;
 use Wsmallnews\Support\Features\Money\CurrencyResolver;
-use Wsmallnews\Support\Features\Money\MoneyManager;
 
 /**
  * Cast a JSON map of integer minor-unit amounts to a map of Money\Money, e.g. an order's fee
@@ -118,7 +117,7 @@ class MoneyFieldsCast implements CastsAttributes
 
         return $code !== ''
             ? $code
-            : (CurrencyResolver::forScope($attributes['scope_type'] ?? null, $attributes['scope_id'] ?? null)
-                ?? app(MoneyManager::class)->defaultCurrency());
+            : (CurrencyResolver::forSiteKey($attributes['site'] ?? null)
+                ?? app(CurrencyResolver::class)->default());
     }
 }

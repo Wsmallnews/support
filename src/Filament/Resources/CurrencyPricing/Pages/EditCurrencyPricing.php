@@ -11,17 +11,17 @@ use Illuminate\Database\Eloquent\Model;
 use Livewire\Attributes\Url;
 use Wsmallnews\Support\Features\Money\Pricing\CurrencyPricing;
 use Wsmallnews\Support\Filament\Forms\CurrencyPricingForm;
-use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceScope;
+use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceDataSpace;
 
 /**
  * Edits the currency-specific prices of one subject in one currency (chosen in the header).
  * The form is built from the subject's price groups; saving writes or drops sn_prices rows.
  *
- * The panel has no site context: the base currency comes from the resource's own site.
+ * The panel binds its site in SiteContext; the resource resolves the base currency from it.
  */
 class EditCurrencyPricing extends EditRecord
 {
-    use ForwardsResourceScope;
+    use ForwardsResourceDataSpace;
 
     /** Currency being priced; null falls back to the first currency that takes specific prices. */
     #[Url]

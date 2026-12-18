@@ -8,24 +8,10 @@ use Filament\Pages\PageConfiguration;
 use Filament\Resources\ResourceConfiguration;
 use Illuminate\Support\Str;
 use UnitEnum;
-use Wsmallnews\Support\Exceptions\InvalidScopeException;
-use Wsmallnews\Support\Features\Site\Site;
-use Wsmallnews\Support\Features\Site\SiteRegistry;
 use Wsmallnews\Support\Helpers\FilamentModelHelper;
 
 trait CanBeConfigured
 {
-    /**
-     * Sub-scope this component belongs to, e.g. "footer". Null means the site's
-     * main scope. Declared by overriding this method on the class (a property
-     * cannot be redeclared over a trait); a registration entry may override it
-     * with `'scope_suffix' => '...'`.
-     */
-    public static function getScopeSuffix(): ?string
-    {
-        return null;
-    }
-
     // ========================================================================
     // Navigation getters
     // ========================================================================
@@ -155,105 +141,33 @@ trait CanBeConfigured
     }
 
     // ========================================================================
-    // Scopeable
+    // Partition
     // ========================================================================
 
-    /**
-     * Resolve the scope for this resource or page: the pair injected at
-     * registration. A component registered directly on a panel without one
-     * throws — a broken scope must fail instead of silently falling back.
-     *
-     * @return array{scope_type: string, scope_id: int}
-     *
-     * @throws InvalidScopeException
-     */
-    public static function getScopeable(): array
+    /** Partition this resource or page reads and writes; registration may override it. */
+    public static function getPartition(): string
     {
-        $scopeType = static::getConfigurationValue('scopeType');
-
-        if (filled($scopeType)) {
-            return [
-                'scope_type' => $scopeType,
-                'scope_id' => static::getConfigurationValue('scopeId') ?? 0,
-            ];
-        }
-
-        throw InvalidScopeException::missingSiteBinding(static::class);
-    }
-
-    public static function getScopeType(): string
-    {
-        return static::getScopeable()['scope_type'];
-    }
-
-    public static function getScopeId(): int
-    {
-        return static::getScopeable()['scope_id'];
+        return (string) (static::getConfigurationValue('partition')
+            ?? (method_exists(static::class, 'getDefaultPartition') ? static::getDefaultPartition() : null)
+            ?? 'main');
     }
 
     /**
-     * Default related-scope map declared on the class. A registration entry may
-     * override it with 'related_scope_suffix'.
-     *
-     * @return array<string, string>
+     * Default partition declared on the class. A registration entry may override
+     * it with 'partition'.
      */
-    public static function getRelatedScopeSuffixes(): array
+    public static function getDefaultPartition(): ?string
     {
-        return [];
+        return null;
     }
 
-    /** Scope of the site itself, without this component's own sub-scope suffix. */
-    public static function getBaseScopeable(): array
+    /** Partition declared for one related key, else this component's own. */
+    public static function getRelatedPartition(string $related): string
     {
-        $scopeable = static::getScopeable();
-        $separator = strpos($scopeable['scope_type'], '::');
+        $partitions = static::getConfigurationValue('relatedPartition') ?? [];
+        $partition = $partitions[$related] ?? null;
 
-        if ($separator === false) {
-            return $scopeable;
-        }
-
-        return [
-            'scope_type' => substr($scopeable['scope_type'], 0, $separator),
-            'scope_id' => $scopeable['scope_id'],
-        ];
-    }
-
-    /** Suffix declared for one related key, if any. */
-    public static function getRelatedScopeSuffix(string $related): ?string
-    {
-        $suffixes = static::getConfigurationValue('relatedScopeSuffix') ?? [];
-        $suffix = $suffixes[$related] ?? null;
-
-        return filled($suffix) ? (string) $suffix : null;
-    }
-
-    /**
-     * Data space for reading one related resource's rows: the site's base scope
-     * plus the declared suffix, or the base scope when none is declared. The
-     * suffix is not validated here — a suffix that names no registered sub-scope
-     * simply matches no rows.
-     *
-     * @return array{scope_type: string, scope_id: int}
-     */
-    public static function getRelatedScopeable(string $related): array
-    {
-        $base = static::getBaseScopeable();
-        $suffix = static::getRelatedScopeSuffix($related);
-
-        return $suffix === null
-            ? $base
-            : ['scope_type' => "{$base['scope_type']}::{$suffix}", 'scope_id' => $base['scope_id']];
-    }
-
-    /**
-     * Site this component was registered for; null for components registered directly
-     * on the panel. Backend code reads the site from here, never from SiteContext.
-     */
-    public static function getSite(): ?Site
-    {
-        $siteId = static::getConfigurationValue('siteId');
-
-        return $siteId === null ? null : app(SiteRegistry::class)->get($siteId);
+        return filled($partition) ? (string) $partition : static::getPartition();
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace Wsmallnews\Support;
 
+use Filament\Panel;
 use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Assets\Asset;
 use Filament\Support\Assets\Css;
@@ -25,6 +26,7 @@ use Wsmallnews\Support\Commands\ChangeBaseCurrencyCommand;
 use Wsmallnews\Support\Commands\RunScheduledTasksCommand;
 use Wsmallnews\Support\Commands\SupportInstallCommand;
 use Wsmallnews\Support\Commands\SyncExchangeRatesCommand;
+use Wsmallnews\Support\Concerns\RegistersSnConfig;
 use Wsmallnews\Support\Features\Composition\CompositionRegistry;
 use Wsmallnews\Support\Features\Exchange\ExchangeRateProviderManager;
 use Wsmallnews\Support\Features\Feed\FeedRegistry;
@@ -35,11 +37,13 @@ use Wsmallnews\Support\Features\Money\Pricing\PriceableRegistry;
 use Wsmallnews\Support\Features\Search\SearchRegistry;
 use Wsmallnews\Support\Features\Seo\Seo;
 use Wsmallnews\Support\Features\Seo\SeoRegistry;
+use Wsmallnews\Support\Features\Site\FrontendRegistry;
 use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Features\Site\SiteRegistry;
 use Wsmallnews\Support\Features\Site\SiteRouteRegistry;
 use Wsmallnews\Support\Features\Sitemap\SitemapRegistry;
 use Wsmallnews\Support\Helpers\ScheduleHelper;
+use Wsmallnews\Support\Http\Middleware\ResolvePanelSiteContext;
 use Wsmallnews\Support\Http\Middleware\ResolveSeo;
 use Wsmallnews\Support\Http\Middleware\ResolveSiteContext;
 use Wsmallnews\Support\Settings\Listeners\LogSettingsActivity;
@@ -50,6 +54,8 @@ use Wsmallnews\Support\Tenant\Settings\SettingsRepositoryGuard;
 
 class SupportServiceProvider extends PackageServiceProvider
 {
+    use RegistersSnConfig;
+
     public static string $name = 'sn-support';
 
     public static string $viewNamespace = 'sn-support';
@@ -58,7 +64,6 @@ class SupportServiceProvider extends PackageServiceProvider
     {
         $package->name(static::$name)
             ->hasCommands($this->getCommands())
-            ->hasConfigFile()
             ->hasMigrations($this->getMigrations())
             ->hasTranslations()
             ->hasViews(static::$viewNamespace);
@@ -69,6 +74,7 @@ class SupportServiceProvider extends PackageServiceProvider
 
     public function packageRegistered(): void
     {
+        $this->registerSnConfig();
         ModuleRegistry::register(new Module(
             id: static::$name,
             namespace: 'Wsmallnews\\Support',
@@ -105,7 +111,8 @@ class SupportServiceProvider extends PackageServiceProvider
         // RSS feed registry
         $this->app->singleton(FeedRegistry::class);
 
-        // Site registry (filled by Filament plugins while panels are constructed)
+        // Site registry (one site per panel, filled while panels are constructed)
+        $this->app->singleton(FrontendRegistry::class);
         $this->app->singleton(SiteRegistry::class);
 
         // Per-site route extensions, keyed by module + module-defined slot
@@ -120,7 +127,7 @@ class SupportServiceProvider extends PackageServiceProvider
         // Resolve the frontend site (and its tenant, when the site mode calls for one) into SiteContext
         $this->app['router']->aliasMiddleware('sn-resolve-site-context', ResolveSiteContext::class);
 
-        // Runtime token overrides (config sn-support.theme), emitted with @snTheme
+        // Runtime token overrides (config sn.support.theme), emitted with @snTheme
         Blade::directive('snTheme', function (): string {
             return '<?php echo \Wsmallnews\Support\Support\Theme::styles(); ?>';
         });
@@ -131,16 +138,34 @@ class SupportServiceProvider extends PackageServiceProvider
         });
 
         // Per-site autodiscovery links, emitted with @snFeeds inside a site layout.
-        // A legacy @snFeeds('sn-cms') argument is accepted and ignored: the module is
-        // derived from the site.
+        // The module is explicit: @snFeeds(app(CmsPlugin::class)->getId()).
         Blade::directive('snFeeds', function (string $expression): string {
+            $module = trim($expression);
+
+            if ($module === '') {
+                return "<?php echo ''; ?>";
+            }
+
             return "<?php \$__snSite = app(\Wsmallnews\Support\Features\Site\SiteContext::class)->site();"
-                . " echo \$__snSite === null ? '' : app(\Wsmallnews\Support\Features\Feed\FeedRegistry::class)->autodiscoveryTags(\$__snSite)->toHtml(); ?>";
+                . " echo \$__snSite === null ? '' : app(\Wsmallnews\Support\Features\Feed\FeedRegistry::class)->autodiscoveryTags({$module}, \$__snSite)->toHtml(); ?>";
         });
 
         // Analytics snippet, emitted with @snSeoAnalytics before </body>
         Blade::directive('snSeoAnalytics', function (): string {
             return '<?php echo app(\Wsmallnews\Support\Features\Seo\Seo::class)->renderAnalytics(); ?>';
+        });
+
+        // The one site hook on a panel: everything a site overrides is declared
+        // inside this closure, so the panel chain stays readable and the site's
+        // currency/tenancy validation runs once, after every panel is built.
+        Panel::macro('snSite', function (\Closure $configure): Panel {
+            app(SiteRegistry::class)->defer($this, $configure);
+
+            return $this;
+        });
+
+        $this->app->booted(function (): void {
+            app(SiteRegistry::class)->boot();
         });
     }
 
@@ -200,9 +225,11 @@ class SupportServiceProvider extends PackageServiceProvider
             }
         }
 
-        // Global tenant middleware for frontend requests
+        // Site context middleware must survive Livewire updates: the frontend
+        // resolver binds frontend + tenant, the panel resolver binds site + tenant.
         Livewire::addPersistentMiddleware([
             ResolveSiteContext::class,
+            ResolvePanelSiteContext::class,
             // Record route history
             LivewireUrlsMiddleware::class,
         ]);
@@ -220,7 +247,7 @@ class SupportServiceProvider extends PackageServiceProvider
         // an explicit currency and locale through MoneyManager, so no global currency is set.
         Number::useLocale(config('app.locale'));
 
-        // Register scheduled tasks; the frequency comes from sn-support.scheduler
+        // Register scheduled tasks; the frequency comes from sn.support.scheduler
         if (SupportUtils::getSchedulerConfig('enabled', true)) {
             $schedulerConfig = [
                 'frequency' => SupportUtils::getSchedulerConfig('frequency', 'everyMinute'),

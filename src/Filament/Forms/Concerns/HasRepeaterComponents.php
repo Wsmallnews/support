@@ -323,16 +323,16 @@ trait HasRepeaterComponents
      */
     protected static function tableRepeaterCacheKey(Authenticatable $user): string
     {
-        return 'sn-support.table_repeater.' . Str::snake(class_basename($user)) . '.' . $user->getAuthIdentifier();
+        return 'sn.support.table_repeater.' . Str::snake(class_basename($user)) . '.' . $user->getAuthIdentifier();
     }
 
     /**
-     * The shared preference store (sn-support.cache.preference_store): every persistent,
+     * The shared preference store (sn.support.cache.preference_store): every persistent,
      * non-critical user preference in support goes here, never the default store by name.
      */
     protected static function tableRepeaterStore(): Repository
     {
-        return Cache::store(config('sn-support.cache.preference_store'));
+        return Cache::store(config('sn.support.cache.preference_store'));
     }
 
     /**

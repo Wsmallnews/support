@@ -51,7 +51,7 @@ Site {
     domain:          null,                    // null = 匹配所有域名
     prefix:          'cms',
     middleware:      ['web'],
-    routeNamePrefix: 'sn-cms.main.',          // 缺省 "{pluginId}.{key}."
+    routeNamePrefix: 'sn-cms.main.',          // 缺省 "{pluginId}.main."
     routable:        true,
     sourceSiteKey:   null,                    // aggregate 才有
     label:           null,
@@ -88,8 +88,8 @@ SiteContext {
 - `SiteConfig::scopeable()` 必须以插件 id 开头（`sn-cms` 或 `sn-cms-*`），站点不能指向别的模块的数据空间；
 - 非 aggregate 站点的 `(scope_type, scope_id)` 全局唯一，跨插件也校验；
 - aggregate 站点只读，不占 scope，读取来源站点（`sourceSiteKey`）的 scope；
-- `$site->getOption()` 合并站点 options 与 `config("{pluginId}.options.*")`；顶层配置不参与；
-- `$site->route()` 依赖当前 `current_tenant()`，console 下需 `SiteContext::run($site, ..., $tenant)`。
+- `$site->getFrontendOption()` 合并站点 options 与 `config("{pluginId}.options.*")`；顶层配置不参与；
+- `$site->route($module, $routeName, $parameters, $absolute)` 按该模块 frontend 的路由前缀生成 URL；站点没有该模块 frontend 返回空串，路由未注册时由 `sn_route()` 抛异常。
 
 ## 6. 边界与常见坑
 

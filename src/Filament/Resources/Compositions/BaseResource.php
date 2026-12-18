@@ -18,7 +18,7 @@ use Wsmallnews\Support\Support\Utils as SupportUtils;
 
 /**
  * Base resource for compositions. support does not register it: consumers register
- * CompositionResource in their own panel and declare scope_type/scope_id plus module_id,
+ * CompositionResource in their own panel and declare site/partition plus module_id,
  * the module whose registered types the form may pick from.
  */
 abstract class BaseResource extends Resource

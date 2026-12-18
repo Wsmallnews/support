@@ -49,20 +49,20 @@ return [
     | Currencies
     |--------------------------------------------------------------------------
     |
-    | The currency whitelist of this installation (ISO 4217). It only has two
-    | jobs: validating what a site declares, and defining the pairs the
-    | exchange-rate sync maintains.
+    | `enabled` is the currency whitelist of this installation (ISO 4217). It
+    | validates what a site declares and defines the pairs the exchange-rate
+    | sync maintains.
     |
-    | There is deliberately no `default` here: the base currency of money is a
-    | property of a site, never of the installation. Every site must resolve a
-    | `currencies.default` (its own options, or its module's options) and may
-    | narrow `enabled`; both must stay inside this list. A site without a
-    | default fails at boot instead of silently falling back to some global
-    | currency.
+    | `default` is only the fallback for a site that declares no base currency
+    | of its own. A site's `currencies.default` still wins; without one the
+    | panel's site is resolved with this value, and it must be in `enabled`.
     |
     */
 
-    'currencies' => ['CNY', 'USD', 'EUR', 'JPY'],
+    'currencies' => [
+        'default' => 'CNY',
+        'enabled' => ['CNY', 'USD', 'EUR', 'JPY'],
+    ],
 
     /*
     |--------------------------------------------------------------------------
@@ -374,7 +374,7 @@ return [
         /** robots.txt path at the root. */
         'robots_uri' => 'robots.txt',
 
-        /** Seconds the rendered sitemap is cached; call Sitemap::flush($site) after content changes. */
+        /** Seconds the rendered sitemap is cached; call Sitemap::flush($module, $site) after content changes. */
         'cache_ttl' => 3600,
 
     ],

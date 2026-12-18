@@ -2,118 +2,101 @@
 
 namespace Wsmallnews\Support\Features\Site;
 
-use Wsmallnews\Support\Exceptions\InvalidScopeException;
+use Closure;
+use Filament\Facades\Filament;
+use Filament\Panel;
 use Wsmallnews\Support\Exceptions\InvalidSiteException;
-use Wsmallnews\Support\Features\Money\CurrencyResolver;
 
 /**
- * Global registry of sites, keyed by "{pluginId}:{key}".
+ * Registry of sites, keyed by site key.
  *
- * Populated by Filament plugins while panels are constructed; read by the
- * frontend route registrar and by the ResolveSite middleware. Bound as a
- * singleton in the container and flushed between test cases.
+ * Exactly one site exists per panel: the panel is the data space. The site key
+ * defaults to the panel id and may be pinned through the panel's snSite() macro,
+ * so renaming a panel does not orphan its rows. Sites are declared through the
+ * panel's snSite() macro (deferred until boot, because ->id() may be chained
+ * after it) and frozen here once the application boots.
+ *
+ * Frontends live in their own registry; this one only answers "which data
+ * space", never "which URL".
  */
 final class SiteRegistry
 {
-    /** @var array<string, Site> */
+    /** @var array<string, Site> site key => site */
     private array $sites = [];
 
-    /** @var array<string, string> frontend address => site id */
-    private array $addresses = [];
+    /** @var array<string, string> panel id => site key */
+    private array $panelSites = [];
 
-    /** @var array<string, list<array{domain: ?string, id: string}>> normalized prefix => registrations */
-    private array $prefixes = [];
+    /** @var array<int, array{panel: Panel, configure: Closure}> spl_object_id => pending declaration */
+    private array $deferred = [];
 
-    /** @var array<string, string> "scope_type:scope_id" => site id */
-    private array $scopeables = [];
+    public function __construct(private readonly FrontendRegistry $frontends) {}
 
     /**
-     * Register one site. Enforces the global invariants that can be checked in
-     * isolation: unique id (plugin + key), unique frontend address, one data
-     * space per non-aggregate site, no self-referencing aggregate. Aggregate
-     * source existence is validated by the plugin while it resolves its sites.
+     * Remember a panel's snSite() closure. It runs at boot, when every panel id
+     * and every plugin is known, so validation sees the final configuration.
      */
+    public function defer(Panel $panel, Closure $configure): void
+    {
+        $this->deferred[spl_object_id($panel)] = ['panel' => $panel, 'configure' => $configure];
+    }
+
+    /** Freeze every deferred declaration; called once from the service provider. */
+    public function boot(): void
+    {
+        foreach ($this->deferred as $pending) {
+            $this->resolvePanel($pending['panel'], $pending['configure']);
+        }
+
+        $this->deferred = [];
+    }
+
+    /** Site of a panel, declared or defaulted; registers it on first use. */
+    public function forPanel(Panel $panel, ?Closure $configure = null): Site
+    {
+        $panelId = $panel->getId();
+
+        if ($panelId === '') {
+            throw new InvalidSiteException('A panel must declare an id before its site can be resolved.');
+        }
+
+        $siteKey = $this->panelSites[$panelId] ?? null;
+
+        if ($siteKey !== null && isset($this->sites[$siteKey])) {
+            return $this->sites[$siteKey];
+        }
+
+        return $this->resolvePanel($panel, $configure);
+    }
+
     public function register(Site $site): void
     {
-        $id = $site->id();
+        $existing = $this->sites[$site->key] ?? null;
 
-        if (isset($this->sites[$id])) {
-            throw InvalidSiteException::alreadyRegistered($id, $this->sites[$id]->panelId);
+        if ($existing !== null) {
+            throw InvalidSiteException::alreadyRegistered($site->key, $existing->panelId);
         }
 
-        if ($site->isAggregate() && $site->sourceSiteKey === $site->key) {
-            throw InvalidSiteException::invalidSource($id, "{$site->pluginId}:{$site->sourceSiteKey}");
+        $this->sites[$site->key] = $site;
+        $this->panelSites[$site->panelId] = $site->key;
+    }
+
+    private function resolvePanel(Panel $panel, ?Closure $configure): Site
+    {
+        $config = new SiteConfig($panel->getId());
+
+        if ($configure !== null) {
+            $configure($config);
         }
 
-        // Address invariants run before mutating, so a rejected registration
-        // leaves no trace. Non-routable sites claim no address at all.
-        $address = $prefix = $domain = null;
+        $site = $config->toSite(
+            $panel->getId(),
+            $panel->hasTenancy() ? SiteMode::Tenant : SiteMode::Platform,
+        );
 
-        if ($site->routable) {
-            $address = $this->addressOf($site);
-            $prefix = trim($site->prefix, '/');
-            $domain = strtolower(trim((string) $site->domain)) ?: null;
+        $this->register($site);
 
-            if (isset($this->addresses[$address])) {
-                throw InvalidSiteException::duplicateAddress($id, $this->addresses[$address], $address);
-            }
-
-            // A wildcard domain matches every host, so it would shadow — or be
-            // shadowed by, in registration order — any other domain on the same
-            // prefix. Exact duplicates are caught above; this guards the overlap.
-            foreach ($this->prefixes[$prefix] ?? [] as $registration) {
-                if ($domain === null || $registration['domain'] === null || $domain === $registration['domain']) {
-                    throw InvalidSiteException::overlappingAddress($id, $registration['id'], $prefix);
-                }
-            }
-        }
-
-        // Two sites writing the same (scope_type, scope_id) would mix their rows,
-        // no matter which plugin registered them. Aggregates inherit a source
-        // scope and never claim one.
-        $pair = $site->isAggregate() ? null : $site->scopeable();
-        $signature = $pair === null ? null : "{$pair['scope_type']}:{$pair['scope_id']}";
-
-        if ($signature !== null && isset($this->scopeables[$signature])) {
-            throw InvalidSiteException::duplicateScopeable(
-                $id,
-                $this->scopeables[$signature],
-                $pair['scope_type'],
-                $pair['scope_id'],
-            );
-        }
-
-        $this->sites[$id] = $site;
-
-        if ($address !== null) {
-            $this->addresses[$address] = $id;
-            $this->prefixes[$prefix][] = ['domain' => $domain, 'id' => $id];
-        }
-
-        if ($signature !== null) {
-            $this->scopeables[$signature] = $id;
-
-            // Rows also live in a site's declared sub-scopes; index them so a row can resolve
-            // its own site (and therefore its currency) without any request context.
-            foreach ($site->getScopes() as $pair) {
-                $subSignature = "{$pair['scope_type']}:{$pair['scope_id']}";
-
-                if (isset($this->scopeables[$subSignature])) {
-                    throw InvalidSiteException::duplicateScopeable(
-                        $id,
-                        $this->scopeables[$subSignature],
-                        $pair['scope_type'],
-                        $pair['scope_id'],
-                    );
-                }
-
-                $this->scopeables[$subSignature] = $id;
-            }
-
-            // Money never falls back to a global currency: every site that owns a data space
-            // must resolve its base currency here, at boot, instead of on the first write.
-            CurrencyResolver::forSite($site);
-        }
+        return $site;
     }
 
     /** @return array<string, Site> */
@@ -122,103 +105,34 @@ final class SiteRegistry
         return $this->sites;
     }
 
-    /** @return array<string, Site> */
-    public function forPlugin(string $pluginId): array
+    public function get(?string $key): ?Site
     {
-        return array_filter(
-            $this->sites,
-            static fn (Site $site): bool => $site->pluginId === $pluginId,
-        );
+        return $key === null ? null : ($this->sites[$key] ?? null);
     }
 
-    /** @return array<string, Site> */
-    public function forPanel(string $panelId): array
+    public function require(string $key): Site
     {
-        return array_filter(
-            $this->sites,
-            static fn (Site $site): bool => $site->panelId === $panelId,
-        );
+        return $this->sites[$key] ?? throw InvalidSiteException::unknown($key);
     }
 
-    public function get(?string $siteId): ?Site
+    /** Site of the current panel; null outside Filament. */
+    public function current(): ?Site
     {
-        return $siteId === null ? null : ($this->sites[$siteId] ?? null);
+        $panel = Filament::getCurrentPanel();
+
+        return $panel === null ? null : $this->forPanel($panel);
     }
 
-    /** Match a route name to its site by the longest registered route-name prefix. */
-    public function matchByRouteNamePrefix(string $routeName): ?Site
+    public function frontends(): FrontendRegistry
     {
-        $matched = null;
-
-        foreach ($this->sites as $site) {
-            if (! str_starts_with($routeName, $site->routeNamePrefix)) {
-                continue;
-            }
-
-            if ($matched === null || strlen($site->routeNamePrefix) > strlen($matched->routeNamePrefix)) {
-                $matched = $site;
-            }
-        }
-
-        return $matched;
-    }
-
-    /** Source site of an aggregate site; the reference is plugin-internal. */
-    public function sourceOf(Site $site): ?Site
-    {
-        return $site->isAggregate() ? $this->get("{$site->pluginId}:{$site->sourceSiteKey}") : null;
-    }
-
-    /**
-     * Resolve the effective scopeable of a site. Aggregate sites inherit the
-     * source site's scopeable; the source must exist by registration time.
-     *
-     * @return array{scope_type: string, scope_id: int}
-     */
-    public function scopeableFor(Site $site): array
-    {
-        if (! $site->isAggregate()) {
-            return $site->scopeable()
-                ?? throw InvalidScopeException::missingSiteScopeable($site->id());
-        }
-
-        $source = $this->sourceOf($site);
-
-        if ($source === null) {
-            throw InvalidScopeException::missingSourceSite($site->id(), "{$site->pluginId}:{$site->sourceSiteKey}");
-        }
-
-        if ($source->isAggregate()) {
-            throw InvalidSiteException::invalidSource($site->id(), $source->id());
-        }
-
-        return $this->scopeableFor($source);
+        return $this->frontends;
     }
 
     public function flush(): void
     {
         $this->sites = [];
-        $this->addresses = [];
-        $this->prefixes = [];
-        $this->scopeables = [];
-    }
-
-    /**
-     * Site owning a data space pair, base scope or a declared sub-scope. Rows use it to
-     * resolve their own site (currency, locale) without relying on the request context.
-     */
-    public function siteOfScope(string $scopeType, int $scopeId): ?Site
-    {
-        $id = $this->scopeables["{$scopeType}:{$scopeId}"] ?? null;
-
-        return $id === null ? null : ($this->sites[$id] ?? null);
-    }
-
-    /** Frontend identity of a site: a null domain matches every host. */
-    private function addressOf(Site $site): string
-    {
-        $domain = strtolower(trim((string) $site->domain));
-
-        return ($domain === '' ? '*' : $domain) . '|' . trim($site->prefix, '/');
+        $this->panelSites = [];
+        $this->deferred = [];
+        $this->frontends->flush();
     }
 }

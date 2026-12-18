@@ -25,7 +25,7 @@ use Wsmallnews\Support\Facades\Feed;
 Feed::config('sn-cms', [
     'title' => fn () => '站点名',
     'description' => fn () => '站点描述',
-    'link' => fn () => $site->route('index'),
+    'link' => fn () => $site->route('sn-cms', 'index'),
 ], $site);
 
 // 具名流：名称是 URL 路径段；同名重复注册会整条覆盖
@@ -34,7 +34,7 @@ Feed::register('sn-cms', 'posts', [
     'limit' => 50,
     'items' => fn (): iterable => Post::query()->published()->latest()->get()->map(fn ($post) => [
         'title' => $post->title,
-        'url' => $site->route('posts.show', $post),
+        'url' => $site->route('sn-cms', 'posts.show', $post),
         'updated_at' => $post->published_at,
     ]),
 ], $site);
@@ -42,21 +42,21 @@ Feed::register('sn-cms', 'posts', [
 // 端点（在站点路由组内调用，必须早于 pages/{slug} 这类动态段）
 Feed::routes('sn-cms', $site);
 
-// 渲染（站点聚合流；具名流传第二个参数）
-Feed::render($site);
-Feed::render($site, 'posts');
+// 渲染（模块聚合流；具名流传第三个参数）
+Feed::render('sn-cms', $site);
+Feed::render('sn-cms', $site, 'posts');
 ```
 
 ## 3. 端点与访问地址
 
-`Feed::routes($module, $site)` 只注册两个端点，路径都在**站点自己的 URL 前缀**下。端点路径经 `resolveConfig` 统一解析：站点声明（`feed.*` 整节透传）> `sn-support.feeds.uri`（默认 `feed`）。每条路由只带 `feed_site`（站点 id）一个默认值，控制器把它与 `sn-resolve-site-context` 解析出的上下文比对，不一致直接 404；模块由站点派生，不再写进路由默认值：
+`Feed::routes($module, $site)` 只注册两个端点，路径都在**站点自己的 URL 前缀**下。端点路径经 `resolveConfig` 统一解析：模块声明（`feed.*` 整节透传）> `sn-support.feeds.uri`（默认 `feed`）。每条路由带 `feed_site`（站点 id）和 `feed_module`（模块 id）两个默认值，控制器用两者定位；同一站点承载多个 frontend 时不会读错模块（两个模块共用同一 `feed.uri` 时需各自声明不同路径，否则路由互相覆盖）。
 
 | 端点 | 内容 |
 |---|---|
 | `{prefix}/feed` | 该模块在该站点的所有可见流合并（按 `updated_at` 倒序，`feed.aggregate_limit` 覆盖链截断） |
 | `{prefix}/feed/{name}` | 单个具名流，用自己的 `limit` 与顺序 |
 
-> `Feed::render()` 的 `$name = null` 是**站点聚合流**（该站点所有具名流合并），没有独立路由——旧版全局 `/feed` 已退役。
+> `Feed::render()` 的 `$name = null` 是**模块聚合流**（该模块在该站点的所有具名流合并），没有独立路由——旧版全局 `/feed` 已退役。
 
 同一个流在不同站点的地址，由站点的 `prefix` / `domain` 决定：
 
@@ -90,7 +90,7 @@ Feed::render($site, 'posts');
 | `first` | `first.test` | `/` | `https://first.test/feed/posts` |
 | `campaign` | `campaign.test` | `/` | `https://campaign.test/feed/posts` |
 
-模板里不要手写地址，用 `Feed::feedUrl('posts', $site)`，或 `$site->route('feed.show', ['name' => 'posts'])`。
+模板里不要手写地址，用 `Feed::feedUrl('sn-cms', $site, 'posts')`，或 `$site->route('sn-cms', 'feed.show', ['name' => 'posts'])`。
 
 ## 4. 运行逻辑
 
@@ -115,7 +115,7 @@ Feed::render($site, 'posts');
             'link' => Closure,
         ],
         'sn-cms:campaign' => [
-            'limit' => 20,                 // 站点声明覆盖 sn-support.feeds.limit
+            'limit' => 20,                 // 模块声明覆盖 sn-support.feeds.limit
             'title' => Closure,
             'description' => Closure,
             'link' => Closure,
@@ -153,30 +153,30 @@ Feed::render($site, 'posts');
 ]
 ```
 
-存储仍是 `module => siteId` 两层（模块是注册期的天然索引），读取时用 `$site->pluginId` 还原模块，所以调用方只传 `Site`。
+存储仍是 `module => siteId` 两层（模块是注册期的天然索引）。一个站点可能同时挂载多个 frontend，因此读取时可显式传模块；不传时先取当前 preferred frontend 的模块，再退化为“该站点只注册了一个模块”。
 
 ## 6. 读取 API
 
 | 方法 | 范围 | 说明 |
 |---|---|---|
-| `getConfig($site, $key = null, $default = null)` | 该站点的选项 | `$key = null` 返回整个选项数组 |
-| `resolveConfig($site, $key, $default = null)` | 统一解析 | 站点声明 > `sn-support.feeds.*` > 默认 |
-| `getFeeds($site)` | 该站点的流 | footer 链接与 autodiscovery 用 |
-| `getFeed($name, $site)` | 单条 | 不存在返回 `null` |
-| `feedUrl($name, $site)` | 单条订阅地址 | 按站点查路由名 |
-| `autodiscoveryTags($site)` | 一组 `<link rel="alternate">` | 布局 head 用（`@snFeeds` 指令） |
-| `render($site, $name = null)` | 直接拿 XML | `$name = null` 是站点聚合流，缓存整份 |
+| `getConfig($module, $site, $key = null, $default = null)` | 该模块在该站点的选项 | `$key = null` 返回整个选项数组 |
+| `resolveConfig($module, $site, $key, $default = null)` | 统一解析 | 模块声明 > `sn-support.feeds.*` > 默认 |
+| `getFeeds($module, $site)` | 该模块在该站点的流 | footer 链接与 autodiscovery 用 |
+| `getFeed($module, $site, $name)` | 单条 | 不存在返回 `null` |
+| `feedUrl($module, $site, $name)` | 单条订阅地址 | 按模块与站点查路由名 |
+| `autodiscoveryTags($module, $site)` | 一组 `<link rel="alternate">` | 布局 head 用（`@snFeeds` 指令） |
+| `render($module, $site, $name = null)` | 直接拿 XML | `$name = null` 是模块聚合流，缓存整份 |
 
-读取一律只传 `Site`：模块恒等于站点所属模块，注册期已由 `assertOwnership` 保证。
+读取必须显式传 `$module` 和 `Site`：一个站点可同时挂 cms、shop 等多个 frontend，注册表不会从站点或 preferred frontend 反推模块。`@snFeeds` 在调用处传 plugin id，例如 `@snFeeds(app(CmsPlugin::class)->getId())`。
 
 ## 7. 站点与上下文规则
 
-- 写入口显式传 `$module` + `Site`，读取只传 `Site`；
-- **只有站点所属模块能注册流**：`$module` 必须等于 `$site->pluginId`，否则注册期抛异常（feed 占用站点 URL，多模块会互相覆盖路由）；
+- 写入口和读入口都显式传 `$module` + `Site`；
+- 一个站点可以挂多个 frontend（如 cms + shop），不同模块的 feed 注册表按模块隔离，读取不会串；
 - 同一模块同名流重复注册是**整条覆盖**（不是字段合并）；
 - 站点不注册某个模块的流，就是本站没有该模块的 feed，不会继承别的站点；
 - `Feed::routes()` 必须在 catch-all 段（如 `navigation/{slug}`）之前注册；
-- 行为参数经 `resolveConfig` 统一解析：**站点声明（`feed.*` 整节透传）> `sn-support.feeds.*` 兜底**：
+- 行为参数经 `resolveConfig` 统一解析：**模块声明（`feed.*` 整节透传）> `sn-support.feeds.*` 兜底**：
   - 端点路径 `feed.uri` / `feeds.uri`（默认 `feed`）；
   - 单条流条数 `feed.limit` / `feeds.limit`（流定义里显式写的 `limit` 优先级最高）；
   - 聚合流总量 `feed.aggregate_limit` / `feeds.aggregate_limit`；
@@ -185,7 +185,7 @@ Feed::render($site, 'posts');
 ## 8. 边界与常见坑
 
 - `items` 必须是闭包，每个条目必须有 `url`，否则被丢弃；
-- 站点聚合流按 `updated_at` 倒序并由 `feed.aggregate_limit` 覆盖链截断，具名流保留自己的顺序和 `limit`；
+- 模块聚合流按 `updated_at` 倒序并由 `feed.aggregate_limit` 覆盖链截断，具名流保留自己的顺序和 `limit`；
 - 缓存按 `tenant + site + host + module + name` 隔离，改内容后记得 `Feed::flush()`；
 - 多租户下 `feedUrl()` 依赖当前租户，console 里生成地址要先 `SiteContext::run($site, ..., $tenant)`；
 - 路由的 `feed_site` 与当前上下文不一致时返回 404（例如把同一个控制器复用到别的站点路由上）。

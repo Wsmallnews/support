@@ -4,9 +4,8 @@ namespace Wsmallnews\Support\Filament\Forms\Concerns;
 
 use Closure;
 use Filament\Forms;
-use Livewire\Component;
 use Money\Money;
-use Wsmallnews\Support\Features\Money\PanelCurrency;
+use Wsmallnews\Support\Features\Money\CurrencyResolver;
 
 /**
  * Shared form component factories: enum toggles, the order_column input and the money input.
@@ -60,9 +59,9 @@ trait HasCommonFormComponents
     {
         $resolveCurrency = function (Forms\Components\TextInput $fieldInstance) use ($currency): string {
             $code = $fieldInstance->evaluate($currency)
-                ?? $fieldInstance->evaluate(fn (?Component $livewire = null): ?string => PanelCurrency::of($livewire));
+                ?? app(CurrencyResolver::class)->default();
 
-            return strtoupper((string) ($code ?? sn_money()->defaultCurrency()));
+            return strtoupper($code);
         };
 
         return Forms\Components\TextInput::make($field)

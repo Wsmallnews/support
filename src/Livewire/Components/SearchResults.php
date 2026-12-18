@@ -43,9 +43,9 @@ class SearchResults extends Base
     public function render()
     {
         return view('sn-support::livewire.components.search-results', [
-            'groups' => SearchFacade::search((string) $this->query, $this->site(), $this->limit),
-            'debounce' => (string) SearchFacade::resolveConfig($this->site(), 'debounce', '300ms'),
-            'itemRenderers' => SearchFacade::itemRenderers($this->site()),
+            'groups' => SearchFacade::search($this->getModuleId(), $this->site(), (string) $this->query, $this->limit),
+            'debounce' => (string) SearchFacade::resolveConfig($this->getModuleId(), $this->site(), 'debounce', '300ms'),
+            'itemRenderers' => SearchFacade::itemRenderers($this->getModuleId(), $this->site()),
             'showSearchButton' => $this->isShowButton(),
         ]);
     }
@@ -60,7 +60,7 @@ class SearchResults extends Base
             return $this->showButton;
         }
 
-        return (bool) SearchFacade::resolveConfig($this->site(), 'show_search_button', false);
+        return (bool) SearchFacade::resolveConfig($this->getModuleId(), $this->site(), 'show_search_button', false);
     }
 
     /**

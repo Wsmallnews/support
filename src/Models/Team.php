@@ -10,7 +10,7 @@ use Wsmallnews\Support\Enums\TeamStatus;
  * Base tenant model.
  *
  * Extend it in the host app when the tenant needs extra relations or behaviour,
- * then point sn-support.tenant_model at the subclass:
+ * then point sn.support.tenant_model at the subclass:
  *
  *   class Team extends \Wsmallnews\Support\Models\Team
  *   {

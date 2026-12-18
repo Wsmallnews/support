@@ -94,7 +94,7 @@ class ExchangeRate extends SupportModel
         return "1 {$this->source_currency} = {$this->rate_label} {$this->target_currency}";
     }
 
-    /** Whether the last successful fetch lies further back than `sn-support.exchange.stale_hours`. */
+    /** Whether the last successful fetch lies further back than `sn.support.exchange.stale_hours`. */
     public function isStale(): bool
     {
         $hours = (int) SupportUtils::getExchangeConfig('stale_hours', 48);

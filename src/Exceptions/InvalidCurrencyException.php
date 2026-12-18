@@ -7,12 +7,12 @@ class InvalidCurrencyException extends SupportException
 {
     public static function invalidSystemConfig(string $reason): self
     {
-        return new self("sn-support.currencies is invalid: {$reason}.");
+        return new self("sn.support.currencies is invalid: {$reason}.");
     }
 
     public static function unknown(string $currency, string $source): self
     {
-        return new self("Currency [{$currency}] is not in the installation whitelist sn-support.currencies ({$source}).");
+        return new self("Currency [{$currency}] is not in the installation whitelist sn.support.currencies ({$source}).");
     }
 
     public static function defaultNotEnabled(string $default, string $source): self

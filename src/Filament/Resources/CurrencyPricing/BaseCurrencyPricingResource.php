@@ -8,7 +8,6 @@ use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use UnitEnum;
-use Wsmallnews\Support\Exceptions\InvalidSiteException;
 use Wsmallnews\Support\Features\Money\CurrencyResolver;
 use Wsmallnews\Support\Features\Money\Pricing\Priceable;
 use Wsmallnews\Support\Features\Money\Pricing\PriceableRegistry;
@@ -43,11 +42,7 @@ abstract class BaseCurrencyPricingResource extends Resource
      */
     public static function siteCurrencies(): array
     {
-        $site = is_callable([static::class, 'getSite']) ? static::getSite() : null;
-
-        return CurrencyResolver::forSite(
-            $site ?? throw InvalidSiteException::noCurrentSite('currency pricing resource'),
-        );
+        return app(CurrencyResolver::class)->forCurrentSite();
     }
 
     /** Currencies that take specific prices: every enabled one but the base. */

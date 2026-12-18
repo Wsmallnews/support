@@ -16,9 +16,9 @@ use Wsmallnews\Support\Features\Sitemap\SitemapRegistry;
 class SitemapController
 {
     /**
-     * Render one site's sitemap. The route carries the sitemap_site default (see
-     * SitemapRegistry::routes); the site must match the one bound by
-     * sn-resolve-site-context, otherwise 404. The module is derived from the site.
+     * Render one module's sitemap on a site. The route carries the sitemap_site
+     * and sitemap_module defaults (see SitemapRegistry::routes); the site must
+     * match the one bound by sn-resolve-site-context, otherwise 404.
      */
     public function sitemap(): Response
     {
@@ -32,7 +32,13 @@ class SitemapController
             abort(404);
         }
 
-        return response(Sitemap::render($site)->toHtml(), 200, [
+        $module = (string) request()->route()->parameter('sitemap_module');
+
+        if ($module === '') {
+            abort(404);
+        }
+
+        return response(Sitemap::render($module, $site)->toHtml(), 200, [
             'Content-Type' => 'application/xml; charset=UTF-8',
         ]);
     }

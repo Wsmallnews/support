@@ -12,7 +12,7 @@ use Livewire\Component;
 use Wsmallnews\Support\Enums\CompositionStatus;
 use Wsmallnews\Support\Facades\CompositionRegistry;
 use Wsmallnews\Support\Features\Composition\CompositionRenderer;
-use Wsmallnews\Support\Features\Site\Site;
+use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Filament\Forms\FormComponents;
 
 class CompositionForm
@@ -186,7 +186,12 @@ class CompositionForm
                     // when the type changes and entangle cannot write keys onto null. Seed extras explicitly
                     // from the new type's form and drop the previous type's leftovers instead.
                     $fields = filled($moduleId) && filled($get('type'))
-                        ? CompositionRegistry::getTypeForms($moduleId, $get('type'), static::formArguments($livewire))
+                        ? CompositionRegistry::getTypeForms(
+                            $moduleId,
+                            $get('type'),
+                            app(SiteContext::class)->requireSite(),
+                            static::formArguments($livewire),
+                        )
                         : [];
                     $extras = [];
                     foreach ($fields as $field) {
@@ -227,9 +232,23 @@ class CompositionForm
             Schemas\Components\Fieldset::make('extras')
                 ->label(__('sn-support::composition.form.component_options'))
                 ->schema(function (Get $get, Component $livewire) use ($moduleId) {
-                    return filled($moduleId) && filled($get('type')) ? CompositionRegistry::getTypeForms($moduleId, $get('type'), static::formArguments($livewire)) : [];
+                    return filled($moduleId) && filled($get('type'))
+                        ? CompositionRegistry::getTypeForms(
+                            $moduleId,
+                            $get('type'),
+                            app(SiteContext::class)->requireSite(),
+                            static::formArguments($livewire),
+                        )
+                        : [];
                 })->visible(function (Get $get, Component $livewire) use ($moduleId) {
-                    $hasForms = filled($moduleId) && filled($get('type')) ? CompositionRegistry::hasTypeForms($moduleId, $get('type'), static::formArguments($livewire)) : false;
+                    $hasForms = filled($moduleId) && filled($get('type'))
+                        ? CompositionRegistry::hasTypeForms(
+                            $moduleId,
+                            $get('type'),
+                            app(SiteContext::class)->requireSite(),
+                            static::formArguments($livewire),
+                        )
+                        : false;
 
                     // A type is selected and it has form fields
                     return filled($moduleId) && filled($get('type')) && $hasForms;
@@ -288,18 +307,15 @@ class CompositionForm
     }
 
     /**
-     * Arguments handed to a type's `forms` closure: the whole form state plus the site the
-     * composition resource is registered on. The closure resolves the type's OWN declared
-     * suffixes against that site — never the composition resource's scope, which is a
-     * different data space (a base-scoped composition may hold a partitioned component).
+     * Arguments handed to a type's `forms` closure: the whole form state.
+     * The site is passed separately, so it cannot be mistaken for form state.
      *
-     * @return array{fields: array, site: Site|null}
+     * @return array{fields: array}
      */
     private static function formArguments(Component $livewire): array
     {
         return [
             'fields' => $livewire->data,
-            'site' => method_exists($livewire, 'getResource') ? $livewire::getResource()::getSite() : null,
         ];
     }
 }

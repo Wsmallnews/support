@@ -4,15 +4,17 @@ namespace Wsmallnews\Support\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Wsmallnews\Support\Contracts\HasModelLabel;
-use Wsmallnews\Support\Models\Concerns\SiteScope;
+use Wsmallnews\Support\Models\Concerns\BelongsToPartition;
+use Wsmallnews\Support\Models\Concerns\BelongsToSite;
 
 /**
- * Base model for all support package models.
- * Provides scopeable and tenant-aware functionality.
+ * Base model of the support package: every business model lives in a site and
+ * a partition, and may additionally belong to a tenant.
  */
 class SupportModel extends Model implements HasModelLabel
 {
-    use SiteScope;
+    use BelongsToPartition;
+    use BelongsToSite;
 
     /** Default model label. */
     public static function getModelLabel(): string

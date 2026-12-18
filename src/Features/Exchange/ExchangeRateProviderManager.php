@@ -27,13 +27,13 @@ class ExchangeRateProviderManager
         $this->customCreators[$name] = $creator;
     }
 
-    /** The provider `sn-support.exchange.default` names, for callers that must pass a name explicitly. */
+    /** The provider `sn.support.exchange.default` names, for callers that must pass a name explicitly. */
     public function defaultName(): string
     {
         return (string) SupportUtils::getExchangeConfig('default', 'ecb');
     }
 
-    /** The provider named, else `sn-support.exchange.default`; its config block is passed to it. */
+    /** The provider named, else `sn.support.exchange.default`; its config block is passed to it. */
     public function provider(?string $name = null): ExchangeRateProvider
     {
         $name ??= $this->defaultName();
@@ -41,7 +41,7 @@ class ExchangeRateProviderManager
         $config = SupportUtils::getExchangeConfig("providers.{$name}");
 
         if (! is_array($config)) {
-            throw new SupportException("Exchange rate provider [{$name}] is not configured under sn-support.exchange.providers.");
+            throw new SupportException("Exchange rate provider [{$name}] is not configured under sn.support.exchange.providers.");
         }
 
         if (isset($this->customCreators[$name])) {

@@ -23,7 +23,7 @@ use Wsmallnews\Support\Features\Search\SearchSource;
 
 Search::config('sn-cms', [
     'display' => 'page',
-    'page' => fn (?string $query) => $site->route('search', ['q' => $query]),
+    'page' => fn (?string $query) => $site->route('sn-cms', 'search', ['q' => $query]),
 ], $site)->registers('sn-cms', [
     new SearchSource([
         'key' => 'post',
@@ -31,7 +31,7 @@ Search::config('sn-cms', [
         'group' => '文章',
         'query' => fn ($query) => $query->published(),
         // 默认按站点主 scope 过滤；要搜某个子 scope，加 'scope_suffix' => 'aaa'
-        'url' => fn ($record) => $site->route('posts.show', $record),
+        'url' => fn ($record) => $site->route('sn-cms', 'posts.show', $record),
     ]),
 ], $site);
 ```
@@ -120,13 +120,13 @@ new SearchSource([
 | | `campaign` | `cms/campaign` | `/cms/campaign/search?q=laravel` |
 | 多租户 | `sn-cms:main` | `cms/{tenant:slug}` | `/cms/first/search?q=laravel`、`/cms/second/search?q=laravel` |
 
-站点用 `Search::resolvePage($site, $query)` 生成跳转地址；它读站点选项里的 `page`（闭包）或字符串配置，不要在模板里手拼路径。
+站点用 `Search::resolvePage($module, $site, $query)` 生成跳转地址；它读站点选项里的 `page`（闭包）或字符串配置，不要在模板里手拼路径。
 
 ## 5. 运行逻辑
 
 1. `RegisterSiteSearch` 对每个站点注册选项与来源：站点 `search.*` 整节透传进模块声明（`enabled` 是启用门控不透传，`page` 未声明时用包内结果页路由闭包兜底）；
-2. 搜索组件挂载时调 `Search::resolveConfig($site, 'display')`，决定下拉或跳独立页；
-3. 查询时 `search($query, $site)` 按站点取来源，解析引擎（database / scout / 自定义）；
+2. 搜索组件挂载时调 `Search::resolveConfig($module, $site, 'display')`，决定下拉或跳独立页；
+3. 查询时 `search($module, $site, $query)` 按模块 + 站点取来源，解析引擎（database / scout / 自定义）；
 4. 每个来源执行 `query` / `scout`，结果按 `group` 合并；
 5. 结果链接由来源自己的 `url` 闭包生成。
 
@@ -196,8 +196,8 @@ SearchResult {
 
 ## 7. 站点与上下文规则
 
-- 来源和选项都按站点分区，写入传 `$module` + `Site`（注册期断言 `$module === $site->pluginId`）；
-- 读入口只传 `Site`（`getConfig` / `getSources` / `search` / `itemRenderers` / `resolvePage` / `resolveConfig`），模块由 `$site->pluginId` 派生，没有缺省上下文；组件内部用 `SiteContext::requireSite()` 取当前站点；
+- 来源和选项都按模块 + 站点分区，写入传 `$module` + `Site`；同一站点可被多个模块分别注册，互不覆盖；
+- 读入口模块在前且必填（`getConfig($module, $site, ...)` / `getSources($module, $site)` / `search($module, $site, $query)` / `itemRenderers($module, $site)` / `resolvePage($module, $site, ...)` / `resolveConfig($module, $site, ...)`），注册表不反推模块；组件内部用 `SiteContext::requireSite()` 取当前站点，模块来自组件属性或调用处；
 - 选项解析顺序：组件属性 → 站点声明 → `sn-support.search` 全局配置；
 - 站点没注册来源即没有该站点的搜索，不会借用其他站点。
 
@@ -220,7 +220,7 @@ SearchResult {
 - 搜索读取按站点，组件的 `module` 属性已不参与：`<x-sn-support-search />` 直接跟随当前站点；站点没有注册来源时 `search()` 抛 `SupportException`，没有"搜全部站点"的用法；
 - `register()` 优先收 `SearchSource` 实例（直接持有，构造时已完成 morph 别名到类名的规范化）；也兼容数组（注册表内经构造函数规范化）；
 - 同一模块重复注册同一 `key` 会覆盖（用于替换内置来源）；
-- `search($query, $site)` 的站点必须有来源，否则抛 `SupportException`；
+- `search($module, $site, $query)` 的模块必须在站点上有来源，否则抛 `SupportException`；
 - 条数优先级：显式参数 > 来源 `limit` > 站点声明 `limit` > 全局；声明了 `results` 的来源不受任何条数限制（闭包自己控制）；
 - `view` / `render` 只渲染条目内容区，外层链接由 support 统一包裹（`url` 有无决定 `<a>` / `<div>`），自定义内容里不要再包链接。
 

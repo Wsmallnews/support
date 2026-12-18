@@ -6,20 +6,21 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Facade;
 use Wsmallnews\Support\Features\Search\SearchRegistry;
 use Wsmallnews\Support\Features\Search\SearchSource;
+use Wsmallnews\Support\Features\Site\Site;
 
 /**
- * Writes keep the module argument (ownership is asserted); reads take only the site,
- * whose plugin id is the module.
+ * Every call names its module first; one site may host several frontends, so the
+ * module is never derived by scanning registered modules.
  *
  * @method static static config(string $module, array $config, Site $site)
  * @method static static register(string $module, array|SearchSource $source, Site $site)
  * @method static static registers(string $module, array $sources, Site $site)
- * @method static mixed getConfig(Site $site, ?string $key = null, mixed $default = null)
- * @method static mixed resolveConfig(Site $site, string $key, mixed $default = null)
- * @method static Collection<string, Collection<int, \Wsmallnews\Support\Features\Search\SearchResult>> search(string $query, Site $site, ?int $limit = null)
- * @method static Collection<int, SearchSource> getSources(Site $site)
- * @method static array itemRenderers(Site $site)
- * @method static ?string resolvePage(Site $site, ?string $query = null)
+ * @method static mixed getConfig(string $module, Site $site, ?string $key = null, mixed $default = null)
+ * @method static mixed resolveConfig(string $module, Site $site, string $key, mixed $default = null)
+ * @method static Collection<string, Collection<int, \Wsmallnews\Support\Features\Search\SearchResult>> search(string $module, Site $site, string $query, ?int $limit = null)
+ * @method static Collection<int, SearchSource> getSources(string $module, Site $site)
+ * @method static array itemRenderers(string $module, Site $site)
+ * @method static ?string resolvePage(string $module, Site $site, ?string $query = null)
  *
  * @see SearchRegistry
  */

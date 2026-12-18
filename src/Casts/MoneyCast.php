@@ -8,7 +8,6 @@ use InvalidArgumentException;
 use Money\Currency;
 use Money\Money;
 use Wsmallnews\Support\Features\Money\CurrencyResolver;
-use Wsmallnews\Support\Features\Money\MoneyManager;
 
 /**
  * Cast an integer minor-unit column to Money\Money. An optional binding (":currency") names the
@@ -105,7 +104,7 @@ class MoneyCast implements CastsAttributes
 
         return $code !== ''
             ? $code
-            : (CurrencyResolver::forScope($attributes['scope_type'] ?? null, $attributes['scope_id'] ?? null)
-                ?? app(MoneyManager::class)->defaultCurrency());
+            : (CurrencyResolver::forSiteKey($attributes['site'] ?? null)
+                ?? app(CurrencyResolver::class)->default());
     }
 }

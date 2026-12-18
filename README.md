@@ -36,7 +36,7 @@ php artisan vendor:publish --tag="sn-support-views"
 
 ## Configuration
 
-All keys live in `config/sn-support.php`:
+All keys live in `config/sn/support.php` (read as `config('sn.support.*')`):
 
 | Key | Default | Purpose |
 |---|---|---|
@@ -47,7 +47,7 @@ All keys live in `config/sn-support.php`:
 | `models.composition` | `Models\Composition::class` | Swappable model class |
 | `models.page` | `Models\Page::class` | Swappable model class |
 | `tenant_model` | `null` | Tenant model; `null` disables tenancy |
-| `currencies` | `['CNY', 'USD', 'EUR', 'JPY']` | Currency whitelist of this installation (ISO 4217 list, deliberately **no** default): validates what sites declare and defines the exchange-rate pairs. Every site must resolve its own base currency, see [Money](#money) |
+| `currencies` | `['default' => 'CNY', 'enabled' => ['CNY', 'USD', 'EUR', 'JPY']]` | `enabled` is the installation whitelist (ISO 4217): it validates what sites declare and defines the exchange-rate pairs. `default` is only the fallback for a site that declares no base currency; it must be in `enabled`. See [Money](#money) |
 | `exchange.default` | `ecb` | Exchange-rate provider used by the sync command and the scheduler |
 | `exchange.providers.<name>.{timeout,retry,frequency}` | see file | Provider settings; `frequency` is a Laravel schedule method, optionally with arguments (`dailyAt:08:00`) |
 | `exchange.schedule` | `true` | Register the automatic sync with the scheduler |
@@ -76,8 +76,8 @@ All keys live in `config/sn-support.php`:
 
 ### Base model layer
 
-- **SupportModel** — base class for every package model, with `SiteScope` and tenant awareness.
-- **SiteScope** — `siteContext()`, `panelContext()` and `forScopeable()` query scopes, plus the tenant axis.
+- **SupportModel** — base class for every package model, with `BelongsToSite` / `BelongsToPartition` and tenant awareness.
+- **Site & partition scopes** — `siteContext()`, `forSite()` and the tenant axis.
 - **Content** — polymorphic content storage for `textarea`, `richtext`, `markdown` and `images`.
 - **Composition**, **Page**, **Tag**, **ScheduledTask**, **SmsLog**, **Activity** models.
 
@@ -90,7 +90,7 @@ All keys live in `config/sn-support.php`:
 | `ActionComponents` | Delete, edit, toggle, switch and error-isolating bulk actions |
 | `ColumnComponents` | Content, model, relation, morph and money table columns |
 
-Factories apply `config('sn-support.*')` defaults. When you use a factory, do not set disk, visibility or similar defaults by hand.
+Factories apply `config('sn.support.*')` defaults. When you use a factory, do not set disk, visibility or similar defaults by hand.
 
 ### Livewire traits
 
@@ -101,7 +101,7 @@ Factories apply `config('sn-support.*')` defaults. When you use a factory, do no
 | `HasAuth` | Auth user management, `authUser()` / `hasAuthUser()` |
 | `CanPagination` | Scroll, paginator and manual modes; includes `WithPagination` |
 | `CanBeContained` | Whether the component renders its own container |
-| `ScopedBySite` | `#[Locked]` `$siteId` / `$tenantId` / `$scopeable`; scope derived from the site |
+| `ScopedBySite` | `#[Locked]` `$partition` / `$relatedPartition`; site from `SiteContext` (restored by persistent middleware), partition from the declaration |
 | `HasModuleContext` | Config lookup for a component reused by another module |
 
 ### Eloquent casts
@@ -132,15 +132,16 @@ class Post extends SupportModel
     protected $table = 'posts';
 }
 
-Post::query()->forScopeable(['scope_type' => 'blog', 'scope_id' => 1])->get();   // scope + context tenant
-Post::query()->siteContext()->get();                                             // current site's scope
+Post::query()->forSite('main', 'footer')->get();   // explicit site + partition + context tenant
+Post::query()->siteContext()->get();               // current site
 
-$post->getScopeType();               // 'blog'
-$post->getScopeId();                 // 1
-$post->getScopeable();               // ['scope_type' => 'blog', 'scope_id' => 1]
+$post->site;                         // 'main'
+$post->partition;                    // 'main'
+$post->getSiteKey();                 // 'main'
+$post->getPartition();               // 'main'
 ```
 
-`scope_id` may be `0`, which means "every record of this scope type". Pass it through `forScopeable()` instead of hand-writing `where('scope_id', 0)` so the tenant rule stays in the query.
+A partition defaults to `main`; tables that carry no partition column simply have no partition axis. Pass the partition through `forSite()` instead of hand-writing `where('partition', ...)` so the tenant rule stays in the query.
 
 ### Component factories
 
@@ -202,38 +203,37 @@ class CommentList extends Base
 }
 ```
 
-`Base::transaction()` respects `Halt`:
+Components own their transactions: a frontend page has no panel, so it calls
+`DB::transaction()` directly instead of the Filament trait:
 
 ```php
-$this->transaction(function (): void {
-    // ...
+DB::transaction(function () use ($flow): void {
+    $flow->create();
 });
-
-$this->halt();   // stop and roll back
 ```
 
 `withPagination()` caches by page and fingerprint, so pass a fingerprint that covers every condition affecting the result set. Call `resetPagination()` after data changes.
 
 ### Scope
 
-Every site-scoped model extends `SupportModel`, which uses the `Models\Concerns\SiteScope` trait:
+Every site-scoped model extends `SupportModel`, which uses `BelongsToSite` + `BelongsToPartition`:
 
 ```php
-Post::query()->siteContext();          // current site's scope (+ site mode rule)
-Post::query()->siteContext('footer');  // a registered sub-scope of the current site
-Post::query()->panelContext($pair);    // panel query, pair mandatory
-Post::query()->forScopeable($pair);    // explicit scope + context tenant
-Post::query()->forScopeable($pair, withTenant: false);   // record relations: scope only
+Post::query()->siteContext();              // current site (+ site mode tenant rule)
+Post::query()->siteContext('footer');      // current site, one partition
+Post::query()->forSite('main', 'footer');  // explicit site + partition
+Post::query()->forSite(['site' => 'main', 'partition' => 'footer']);
+Post::query()->forSite($key, withTenant: false);  // parent already fixes the tenant
 ```
 
 Filament side:
 
-- `Filament\Concerns\RequiresConfiguration` — base contract for a registered component: scope/module accessors throw a readable exception when the component was never registered.
-- `Filament\Concerns\CanBeConfigured` — resolves the scope injected at registration and fails closed when none was declared.
-- `Filament\Resources\Concerns\ScopedQueries` — `applyScopeToQuery()` scopes a resource query to its declared pair (includes the contract above).
-- `Filament\Resources\Concerns\Pages\ForwardsResourceScope` — forwards the resource's scope to its pages.
+- `Filament\Concerns\RequiresConfiguration` — base contract for a registered component: partition/module accessors throw a readable exception when the component was never registered.
+- `Filament\Concerns\CanBeConfigured` — resolves the partition declared at registration; the site is read from the request's `SiteContext`, never snapshotted at registration.
+- `Filament\Resources\Concerns\ScopedQueries` — `applyScopeToQuery()` applies the context site plus the declared partition; tenant filtering stays with Filament's tenancy global scope.
+- `Filament\Resources\Concerns\Pages\ForwardsResourceDataSpace` — forwards the resource's partition to its pages and exposes `getDataSpace()` (`['site' => ..., 'partition' => ...]`) for row data.
 
-A misconfigured scope throws `InvalidScopeException` instead of falling back to a `default` instance.
+A missing registration throws `InvalidScopeException` instead of falling back to a `default` partition.
 
 ### Configuration mode for resources and pages
 
@@ -247,8 +247,10 @@ final class PostResource extends BaseResource
 ```
 
 Registration is owned by the host plugin: site-aware packages use `RegistersSites`
-(`site()->resources()/pages()`), which injects `module_id` and derives every scope
-from the site. There is no separate config-file registration trait.
+(`site()->resources()/pages()`), which injects `module_id` and the declared
+partition. The site itself is never registered on the component: a panel is a
+site, bound per request by `ResolvePanelSiteContext`. There is no separate
+config-file registration trait.
 
 One `prefix` may serve a single domain (or a set of non-overlapping domains): a
 site without a `domain` matches every host, so registering it alongside a
@@ -349,7 +351,7 @@ ModuleRegistry::register(new Module(
 
 ### Search
 
-`SearchRegistry` (facade `Search`) collects searchable sources per site. A site holds exactly one module's search space, so reads take only the site and derive the module from `Site::pluginId`.
+`SearchRegistry` (facade `Search`) collects searchable sources per module and site. A site may host several frontends, so reads name the module explicitly; the registry never derives it from `Site`.
 
 ```php
 use Wsmallnews\Support\Facades\Search;
@@ -357,18 +359,18 @@ use Wsmallnews\Support\Features\Search\SearchSource;
 
 Search::config('sn-cms', [
     'display' => 'page',
-    'page' => fn (?string $query) => route('cms.search', ['q' => $query]),
+    'page' => fn (?string $query) => $site->route('sn-cms', 'search', ['q' => $query]),
 ], $site)->registers('sn-cms', [
     new SearchSource([
         'key' => 'post',
         'model' => Post::class,
         'group' => 'Posts',
         'query' => fn ($query) => $query->published(),
-        'url' => fn ($record) => route('cms.posts.show', $record),
+        'url' => fn ($record) => $site->route('sn-cms', 'posts.show', $record),
     ]),
 ], $site);
 
-Search::search('keyword', $site);  // every source of the site; a site without sources throws
+Search::search('sn-cms', $site, 'keyword');  // every source of that module on the site; an unknown module throws
 ```
 
 Source options:
@@ -394,9 +396,9 @@ Source options:
 
 Module options (`Search::config()`) accept **any** key from `sn-support.search` and are stored per site. Resolution order is component property → site declaration → global `sn-support.search` config. There is no module-level fallback: a site that registered no sources simply has none. Re-registering a key overrides the previous source, which lets an app replace a package source.
 
-Writes take `$module` + `$site` (the module is asserted against `$site->pluginId`); reads take only the site — there is no ambient fallback. Components obtain it from the bound `SiteContext` (`SiteContext::requireSite()`).
+Every call takes `$module` first, then `$site`; there is no ambient fallback and no module inference. Components get the site from the bound `SiteContext` (`SiteContext::requireSite()`) and the module from their own property (or `app(CmsPlugin::class)->getId()` at the call site).
 
-The registry binds that site to every source on registration, so a source derives its own data space (`SiteRegistry::scopeableFor()`) instead of reading the ambient request context. `query` modifiers receive the same site as their second argument.
+The registry binds that site to every source on registration, so a source derives its own data space from the `Site` it received instead of reading the ambient request context. `query` modifiers receive the same site as their second argument.
 
 Engines: `database` (default, `WHERE ... LIKE`), `scout` (requires `laravel/scout` and `Searchable` on the model), or a class implementing `Engines\Engine`. Engines implementing `ConfigurableEngine` receive the module options.
 
@@ -435,7 +437,7 @@ Sitemap::config('sn-cms', ['domain' => 'cms.example.com'], $site)
         [
             'key' => 'posts',
             'urls' => fn () => Post::query()->published()->get()->map(fn ($post) => [
-                'loc' => route('cms.posts.show', $post),
+                'loc' => $site->route('sn-cms', 'posts.show', $post),
                 'lastmod' => $post->updated_at,
             ]),
         ],
@@ -444,8 +446,8 @@ Sitemap::config('sn-cms', ['domain' => 'cms.example.com'], $site)
 ```
 
 - `robots.txt` contains the Filament panel paths, the registered disallow rules and one `Sitemap:` line per registered frontend site.
-- `Sitemap::render($site)` renders the XML, `Sitemap::getSources($site)` / `getConfig($site)` / `resolveConfig($site, $key)` read it; all reads take only the site.
-- The rendered sitemap is cached as a whole; call `Sitemap::flush($site)` after content changes.
+- `Sitemap::render($module, $site)` renders the XML, `Sitemap::getSources($module, $site)` / `getConfig($module, $site)` / `resolveConfig($module, $site, $key)` read it; every read names its module first.
+- The rendered sitemap is cached as a whole; call `Sitemap::flush($module, $site)` after content changes.
 
 Config keys: `enabled` (robots endpoint), `robots_uri`, `cache_ttl` (`null` or `0` disables).
 
@@ -461,11 +463,11 @@ Feed::config('sn-cms', [], $site)
         'title' => fn () => config('app.name') . ' - Posts',
         'label' => fn () => __('Posts'),
         'description' => fn () => null,
-        'link' => fn () => url('/'),
+        'link' => fn () => $site->route('sn-cms', 'index'),
         'limit' => 50,
         'items' => fn () => Post::query()->published()->get()->map(fn ($post) => [
             'title' => $post->title,
-            'url' => route('cms.posts.show', $post),
+            'url' => $site->route('sn-cms', 'posts.show', $post),
             'description' => $post->description,
             'updated_at' => $post->published_at,
         ]),
@@ -473,15 +475,15 @@ Feed::config('sn-cms', [], $site)
 ```
 
 - `items` is required and must be a closure; every entry needs a `url`.
-- Only the module owning the site may register feeds (`$module === $site->pluginId`); a repeated name replaces the previous definition.
-- There is no root `/feed`: register the endpoints inside the site route group with `Feed::routes('sn-cms', $site)`, which adds `{prefix}/feed` (site aggregate) and `{prefix}/feed/{name}`. Call it before catch-all segments such as `navigation/{slug}`.
-- `Feed::render($site, $name = null)` renders the aggregate stream (or one named feed) programmatically; the aggregate cap follows `resolveConfig`: site declaration (the site's `feed.*` section passed through) > `feeds.aggregate_limit`.
-- `Feed::getConfig($site, $key = null, $default = null)` reads site options; `Feed::resolveConfig($site, $key, $default = null)` resolves site declaration > `sn-support.feeds.*` > default.
-- `Feed::getFeeds($site)` / `Feed::getFeed($name, $site)` / `Feed::autodiscoveryTags($site)` are the read entries; the last one returns the `<link rel="alternate">` tags for the layout head (`@snFeeds`).
-- Reads take only the site (the module is its `pluginId`); there is no ambient fallback.
+- A site may host several frontends; feed definitions stay isolated per module. A repeated name replaces the previous definition.
+- There is no root `/feed`: register the endpoints inside the site route group with `Feed::routes('sn-cms', $site)`, which adds `{prefix}/feed` (module aggregate) and `{prefix}/feed/{name}`. Call it before catch-all segments such as `navigation/{slug}`.
+- `Feed::render($module, $site, $name = null)` renders the aggregate stream (or one named feed) programmatically; the aggregate cap follows `resolveConfig`: module declaration (the site's `feed.*` section passed through) > `feeds.aggregate_limit`.
+- `Feed::getConfig($module, $site, $key = null, $default = null)` reads site options; `Feed::resolveConfig($module, $site, $key, $default = null)` resolves module declaration > `sn-support.feeds.*` > default.
+- `Feed::getFeeds($module, $site)` / `Feed::getFeed($module, $site, $name)` / `Feed::autodiscoveryTags($module, $site)` are the read entries; the last one returns the `<link rel="alternate">` tags for the layout head (`@snFeeds`).
+- Every read names its module first: a site may host several frontends, so the registry never guesses which module you meant. `@snFeeds` takes the plugin id from the call site (`@snFeeds(app(CmsPlugin::class)->getId())`).
 - Call `Feed::flush()` after content changes.
 
-Config keys (fallbacks; a module passes its site's `feed.*` section through as the declaration): `uri`, `limit`, `aggregate_limit`, `cache_ttl` (`null` or `0` disables). A site exposes exactly one module's streams.
+Config keys (fallbacks; a module passes its site's `feed.*` section through as the declaration): `uri`, `limit`, `aggregate_limit`, `cache_ttl` (`null` or `0` disables). Each module exposes its own streams on the site.
 
 ### Seo
 
@@ -507,7 +509,7 @@ Seo::init('sn-cms')
     ->article(['datePublished' => $post->published_at?->toIso8601String()]);
 ```
 
-Render in the layout: `@snSeo` in `<head>`, `@snSeoAnalytics` before `</body>`, `@snFeeds` for autodiscovery links (the site is resolved from the request).
+Render in the layout: `@snSeo` in `<head>`, `@snSeoAnalytics` before `</body>`, `@snFeeds(app(CmsPlugin::class)->getId())` for autodiscovery links (the site comes from the request, the module from the call site).
 
 - `init()` runs in the `sn-resolve-seo:{module}` route middleware on first render only. Livewire update requests do not re-render the layout, so they need no re-initialisation.
 - `article()` assembles an Article JSON-LD node from the page data and switches `og:type` to `article`; `website()` emits the WebSite node; `jsonLd()` appends raw nodes.
@@ -549,9 +551,9 @@ Store money as **integer minor units** in the database, never as floats. Every v
 - **Arithmetic**: `add()`, `subtract()`, `sum()`, `multiply($money, 3 | '0.85', rounding)` (integer quantity or decimal ratio, rounded once), `allocate($money, [1, 1, 1])` (remainder distribution, the total is preserved), `isNegative()`, `isZero()`, `isPositive()`, `equals()`, `greaterThan()`, `lessThan()`. Mixed currencies throw `SupportException`.
 - **Conversion**: `exchangeRate('USD', 'CNY')` returns the rate as a string (the forward pair, else the reciprocal of the reverse pair) and throws `SupportException` when neither direction is known; `convert($money, 'CNY', rounding: 'up', rate: $snapshot)` returns a `Money` in the target currency, `convertMinor()` the minor units. Rounding happens once at the end; pass a snapshotted `rate` to avoid reading the live table.
 - **Display**: `format($money)` (symbol + grouped amount), `formatParts($money)` (`['symbol' => '¥', 'amount' => '1,234.56']`), `symbol('USD')`. The currency decides the decimal digits (JPY 0, KWD 3). Formatted strings never go back into the database.
-- Currency resolution: **currency always belongs to a site**, never to the installation. `sn-support.currencies` is a plain whitelist list (`['CNY', 'USD', 'EUR', 'JPY']`) with no default — it validates what a site declares and defines the exchange-rate pairs only. A site's currencies come as one whole block from its own `options.currencies`, else its module's `options.currencies`: `['default' => 'USD', 'enabled' => ['USD', 'JPY']]`. `default` is mandatory (a site that declares none fails at registration, there is no global fallback); `enabled` may be omitted and then falls back to the whitelist; both must stay inside the whitelist and `default` must be among `enabled`. Without a bound site, `sn_money()->defaultCurrency()` throws `InvalidSiteException` instead of borrowing another currency.
-- `CurrencyResolver` (scoped) also exposes `enabled()`, `isSupported()`, `assertSupported()`, `forSite($site)` and `forScope($scopeType, $scopeId)` (the base currency of the site owning a row's data space, for code without a request context); `CurrencyResolver::normalizeSite($block, $source)` validates a block.
-- `MoneyCast::class . ':currency'` binds a per-row currency column; a plain `MoneyCast::class`, or an empty bound column, uses the row's own site (via its `scope_type` / `scope_id`), and only a row outside every site falls back to the current context. `MoneyFieldsCast` does the same for a JSON map of amounts (`amount_fields`).
+- Currency resolution: **a site's currency wins over the installation fallback**. `sn-support.currencies` is `['default' => 'CNY', 'enabled' => [...]]`: `enabled` is the whitelist that validates what a site declares and defines the exchange-rate pairs; `default` is only used when the panel's site declares no base currency. A site's currencies come as one whole block from its own `options.currencies`, else its module's `options.currencies`: `['default' => 'USD', 'enabled' => ['USD', 'JPY']]`. `enabled` may be omitted and then falls back to the installation whitelist; both must stay inside the whitelist and `default` must be among `enabled`. Without a bound site, `sn_money()->defaultCurrency()` throws `InvalidSiteException` instead of borrowing another currency.
+- `CurrencyResolver` also exposes `enabled()`, `isSupported()`, `assertSupported()`, `systemDefault()`, `forSite($site)` and `forSiteKey($siteKey)` (the base currency of the site owning a row's `site` column, for code without a request context); `CurrencyResolver::normalizeSite($block, $source)` validates a block.
+- `MoneyCast::class . ':currency'` binds a per-row currency column; a plain `MoneyCast::class`, or an empty bound column, uses the row's own `site` key, and only a row outside every site falls back to the current context. `MoneyFieldsCast` does the same for a JSON map of amounts (`amount_fields`).
 
 ```php
 $price = sn_money()->fromDecimal('19.99', 'USD');     // Money USD 1999
@@ -635,7 +637,7 @@ The command converts the **registered base columns** (every `PriceField` that na
 
 #### Panel currency
 
-A panel carries no site context, so the currency of a money field or column comes from the page's own resource: `FormComponents::money()` and `ColumnComponents::moneyColumn()` resolve it through `PanelCurrency::of($livewire)` (the resource's registered site) when no `currency` is passed, and fall back to the context default only outside a resource page (console, plain Livewire, tests). Logic that is not a component — a filter converting its range, a manual comparison — passes the site currency explicitly (`CurrencyResolver::forSite($resource::getSite())`).
+A panel is a site: `ResolvePanelSiteContext` binds it for the request. When no `currency` is passed, `FormComponents::money()` and `ColumnComponents::moneyColumn()` read `app(CurrencyResolver::class)->default()` directly; outside a panel request that throws instead of borrowing a global currency. Logic that is not a component — a filter converting its range, a manual comparison — uses the same `app(CurrencyResolver::class)->default()`. Use `CurrencyResolver::forSite($site)` for an explicit site and `forSiteKey($row->site)` for the site a row belongs to.
 
 #### Panel and frontend components
 
@@ -695,7 +697,7 @@ Every deployment ships the `teams` table, so `sn-support.tenant_model` is always
 The package ships a base tenant model (`Wsmallnews\Support\Models\Team`) for the `teams` table (`name`, `avatar_url`, `slug`, `status`, `options`). Extend it in the host app when the tenant needs app-specific relations, then point the config at the subclass:
 
 ```php
-// config/sn-support.php
+// config/sn/support.php
 'tenant_model' => App\Models\Team::class,
 
 // app/Models/Team.php
@@ -718,7 +720,7 @@ sn_route('page.show');       // adds the tenant parameter when needed
 either context reads platform rows. Use `forTenant($id)` / `allTenants()` for
 explicit console or cross-tenant reads.
 
-Plugin settings use `Tenant\Settings\Repositories\DatabaseSettingsRepository` with the `sn_site_settings` table: rows are partitioned per site (scope pair) and per tenant (`team_id IS NULL` = platform rows). Support validates at boot that the repository is registered in `config/settings.php`:
+Plugin settings use `Tenant\Settings\Repositories\DatabaseSettingsRepository` with the `sn_site_settings` table: rows are scoped per site and per tenant (`team_id IS NULL` = platform rows), with the module kept apart by `group` (`cms_general`, `shop_general`). Support validates at boot that the repository is registered in `config/settings.php`:
 
 ```php
 'repositories' => [
@@ -799,7 +801,6 @@ Conventions:
 | `through_cache($key, $callback, $store, $force, $ttl)` | Cache-through reads |
 | `tree_to_flatten($tree)` | Flatten a tree collection |
 | `remove_query_param_from_url($url, $keys)` | Strip query parameters |
-| `scopeable_context()` / `scopeable_query()` | Build and apply scopes |
 
 ## Testing
 

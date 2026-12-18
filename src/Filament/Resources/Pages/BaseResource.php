@@ -18,7 +18,7 @@ use Wsmallnews\Support\Support\Utils as SupportUtils;
 
 /**
  * Base resource for site pages: slug bound to content, currently a composition. support does
- * not register it; consumers register PageResource in their own panel with scope_type/scope_id,
+ * not register it; consumers register PageResource in their own panel with site/partition,
  * and the bindable compositions are filtered by the same scope.
  */
 abstract class BaseResource extends Resource

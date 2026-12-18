@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Wsmallnews\Support\Exceptions\InvalidSiteException;
+use Wsmallnews\Support\Features\Site\Frontend;
 use Wsmallnews\Support\Features\Site\Site;
 use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Features\Site\SiteRegistry;
@@ -16,7 +17,7 @@ use Wsmallnews\Support\Support\Utils as SupportUtils;
 /**
  * Resolve the site context of a frontend request in one pass:
  *
- * 1. the site — by route-name matching ({pluginId}.{panelId}.{siteKey}.{name}),
+ * 1. the site — by the request host + path prefix of a registered frontend,
  *    or by an explicit plugin parameter: `sn-resolve-site-context:sn-app`;
  * 2. the tenant — only when the site is in Tenant mode, bound from the route's
  *    {tenant} parameter and narrowed by the site's tenant type.
@@ -31,38 +32,45 @@ class ResolveSiteContext
 
     public function handle($request, Closure $next, ?string $pluginId = null): Response
     {
-        $site = $pluginId !== null
-            ? $this->soleSiteFor($pluginId)
-            : $this->siteByRouteName($request);
+        $frontend = $pluginId !== null
+            ? $this->frontendFor($pluginId, $request)
+            : $this->registry->frontends()->match($request->getHost(), $request->path());
+
+        $site = $frontend === null ? null : $this->registry->get($frontend->siteKey);
 
         if ($site instanceof Site) {
-            app(SiteContext::class)->set($site, $this->resolveTenant($request, $site));
+            app(SiteContext::class)->set($site, $frontend, $this->resolveTenant($request, $site));
         }
 
         return $next($request);
     }
 
-    protected function siteByRouteName($request): ?Site
+    /**
+     * Frontend entry of the plugin named by the middleware parameter.
+     *
+     * The request's host + prefix always wins when it matches; a plugin has one
+     * frontend per site, so a plugin serving several sites is only ambiguous
+     * when neither the request nor the registry can pick one.
+     */
+    protected function frontendFor(string $pluginId, $request): ?Frontend
     {
-        $routeName = $request->route()?->getName();
+        $matched = $this->registry->frontends()->match($request->getHost(), $request->path());
 
-        return $routeName ? $this->registry->matchByRouteNamePrefix($routeName) : null;
-    }
+        if ($matched !== null) {
+            return $matched->pluginId === $pluginId ? $matched : null;
+        }
 
-    /** The plugin's registered site; ambiguous (multi-site) usage is a route-naming problem. */
-    protected function soleSiteFor(string $pluginId): ?Site
-    {
-        $sites = $this->registry->forPlugin($pluginId);
+        $frontends = $this->registry->frontends()->forPlugin($pluginId);
 
-        if (count($sites) > 1) {
+        if (count($frontends) > 1) {
             throw new RuntimeException(sprintf(
-                'Plugin [%s] registered %d sites; route-name matching (no middleware parameter) is required to pick one.',
+                'Plugin [%s] registered %d frontends; the request host and path do not identify one.',
                 $pluginId,
-                count($sites)
+                count($frontends)
             ));
         }
 
-        return $sites === [] ? null : reset($sites);
+        return $frontends === [] ? null : reset($frontends);
     }
 
     /** Tenant of a Tenant-mode site; null for Platform and Aggregate sites. */

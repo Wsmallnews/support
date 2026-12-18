@@ -12,6 +12,7 @@ return new class extends Migration
             $table->comment('汇率');
             $table->engine = 'InnoDB';
             $table->id();
+            $table->string('site', 40)->nullable()->index()->comment('站点');
             $table->string('source_currency', 3)->comment('源币种(ISO 4217)');
             $table->string('target_currency', 3)->comment('目标币种(ISO 4217)');
             $table->decimal('rate', 24, 10)->comment('1 源币种主单位 = rate 目标币种主单位');
@@ -21,7 +22,7 @@ return new class extends Migration
             $table->boolean('is_manual')->default(false)->comment('手工维护:自动同步不覆盖');
             $table->timestamps();
 
-            $table->unique(['source_currency', 'target_currency'], 'sn_exchange_rates_pair_unique');
+            $table->unique(['site', 'source_currency', 'target_currency'], 'sn_exchange_rates_pair_unique');
         });
     }
 

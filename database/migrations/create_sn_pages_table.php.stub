@@ -16,8 +16,8 @@ return new class extends Migration
             $table->engine = 'InnoDB';
             $table->id();
             $table->unsignedBigInteger('team_id')->nullable()->comment('团队ID');
-            $table->string('scope_type', 60)->nullable()->comment('范围类型');
-            $table->unsignedBigInteger('scope_id')->default(0)->comment('范围');
+            $table->string('site', 40)->nullable()->comment('站点');
+            $table->string('partition', 40)->default('main')->comment('分区');
 
             $table->string('title')->comment('标题');
             $table->string('slug')->comment('页面标识（scope 内唯一，路由段）');
@@ -27,9 +27,10 @@ return new class extends Migration
             $table->json('options')->nullable()->comment('扩展选项');
             $table->timestamps();
             $table->softDeletes();
-            $table->unique(['team_id', 'scope_type', 'scope_id', 'slug']);
+            $table->unique(['team_id', 'site', 'partition', 'slug']);
             $table->index('composition_id');
             $table->index('order_column');
+            $table->index(['site', 'partition']);
         });
     }
 

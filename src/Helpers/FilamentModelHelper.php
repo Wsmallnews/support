@@ -163,6 +163,7 @@ class FilamentModelHelper
     protected static function resolveResourceUrl(Model $model): ?string
     {
         $resource = Filament::getModelResource(get_class($model));
+        $configuration = null;
 
         // Fallback: getModelResource() only finds plain string registrations, while resources
         // registered through ResourceConfiguration live in getResourceConfigurations()
@@ -172,18 +173,25 @@ class FilamentModelHelper
             foreach ($panel->getResourceConfigurations() as $config) {
                 if (is_a($model, $config->resource::getModel())) {
                     $resource = $config->resource;
+                    $configuration = $config;
 
                     break;
                 }
             }
         }
 
+        // A configuration owns its slug (e.g. shop-orders vs orders); without passing it the
+        // resource would fall back to its default slug and generate a route that does not exist.
+        // Outside a panel request there is no current panel to resolve it against, so keep the
+        // default resolution; withConfiguration() requires a current panel.
+        $configurationKey = Filament::getCurrentPanel() === null ? null : $configuration?->getKey();
+
         if ($resource && $resource::hasPage('view')) {
-            return $resource::getUrl('view', ['record' => $model]);
+            return $resource::getUrl('view', ['record' => $model], configuration: $configurationKey);
         }
 
         if ($resource && $resource::hasPage('edit')) {
-            return $resource::getUrl('edit', ['record' => $model]);
+            return $resource::getUrl('edit', ['record' => $model], configuration: $configurationKey);
         }
 
         return null;

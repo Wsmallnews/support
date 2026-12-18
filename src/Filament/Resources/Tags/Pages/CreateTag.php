@@ -3,11 +3,11 @@
 namespace Wsmallnews\Support\Filament\Resources\Tags\Pages;
 
 use Filament\Resources\Pages\CreateRecord;
-use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceScope;
+use Wsmallnews\Support\Filament\Resources\Concerns\Pages\ForwardsResourceDataSpace;
 
 class CreateTag extends CreateRecord
 {
-    use ForwardsResourceScope;
+    use ForwardsResourceDataSpace;
 
     /**
      * Mutate the form data before creating a record.
@@ -17,8 +17,8 @@ class CreateTag extends CreateRecord
      */
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        // Merge the scope parameters
-        $data = array_merge($data, static::getResource()::getScopeable());
+        // Merge the data space declared on the resource
+        $data = array_merge($data, static::getDataSpace());
 
         // Merge the tag type
         $data['type'] = static::getResource()::getTagType();

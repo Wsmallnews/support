@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Wsmallnews\Support\Support;
 
 use Wsmallnews\Support\Exceptions\SupportException;
+use Wsmallnews\Support\Features\Site\SiteContext;
 
 /** Utility class for support package configuration. */
 class Utils
@@ -17,9 +18,80 @@ class Utils
      */
     public static function getConfig(?string $name = null, mixed $default = null): mixed
     {
-        $config = config('sn-support');
+        $config = config('sn.support');
 
         return $name ? (data_get($config, $name) ?? $default) : $config;
+    }
+
+    /**
+     * Config key of a module id. Package configs live under `config/sn/`, so
+     * the plugin id `sn-cms` reads `sn.cms`.
+     */
+    public static function moduleConfigKey(string $module): string
+    {
+        return str_starts_with($module, 'sn-') ? 'sn.' . substr($module, 3) : $module;
+    }
+
+    /**
+     * Standard upload directory: sn/{site}/{path}/{Ymd}.
+     *
+     * $path is one relative path, e.g. `cms/posts` or `product/products/spec`.
+     * A site context is required; without one this fails closed.
+     */
+    public static function getFileDirectory(string $path): string
+    {
+        $path = self::normalizePath($path);
+
+        if ($path === 'sn' || str_starts_with($path, 'sn/')) {
+            throw new SupportException('The upload path must be relative to the site directory.');
+        }
+
+        $siteKey = app(SiteContext::class)->requireSite('upload')->key;
+
+        return self::getSiteRoot($siteKey) . '/' . $path . '/' . now()->format('Ymd');
+    }
+
+    /** Site boundary: sn/{site}. */
+    public static function getSiteRoot(string $siteKey): string
+    {
+        return 'sn/' . self::siteDirectory($siteKey);
+    }
+
+    /**
+     * Normalize a relative storage path: trim outer slashes, reject absolute paths,
+     * backslashes, empty segments, '.' and '..', and characters unsafe on disk.
+     */
+    public static function normalizePath(string $path): string
+    {
+        if ($path === '' || str_starts_with($path, '/') || str_contains($path, '\\')) {
+            throw new SupportException('The upload directory is invalid.');
+        }
+
+        $path = trim($path, '/');
+
+        if ($path === '' || preg_match('/^[A-Za-z0-9._\/-]+$/', $path) !== 1) {
+            throw new SupportException('The upload directory is invalid.');
+        }
+
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..') {
+                throw new SupportException('The upload directory is invalid.');
+            }
+        }
+
+        return $path;
+    }
+
+    /** Filesystem-safe site directory. */
+    public static function siteDirectory(string $siteKey): string
+    {
+        $segment = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $siteKey), '-');
+
+        if ($segment === '' || $segment === '.' || $segment === '..') {
+            throw new SupportException('The site directory is invalid.');
+        }
+
+        return $segment;
     }
 
     /**

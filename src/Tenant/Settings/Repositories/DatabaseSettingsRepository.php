@@ -139,11 +139,9 @@ class DatabaseSettingsRepository implements SettingsRepository
             $model->setTable($this->table);
         }
 
-        $scopeable = $this->getScopeable();
+        $site = $this->getSiteKey();
 
-        $query = $model->newQuery()
-            ->where('scope_type', $scopeable['scope_type'])
-            ->where('scope_id', $scopeable['scope_id']);
+        $query = $model->newQuery()->where('site', $site);
 
         $team_id = $this->getTeamId();
 
@@ -157,17 +155,20 @@ class DatabaseSettingsRepository implements SettingsRepository
     {
         return [
             'team_id' => $this->getTeamId(),
-            'scope_type' => $this->getScopeable()['scope_type'],
-            'scope_id' => $this->getScopeable()['scope_id'],
+            'site' => $this->getSiteKey(),
             'group' => $group,
             'name' => $name,
         ];
     }
 
-    /** Site scope of the current context; a missing site context fails closed. */
-    protected function getScopeable(): array
+    /**
+     * Site of the current context; a missing site context fails closed. Settings
+     * are site-wide: the `group` column keeps one module's groups apart from
+     * another's (cms_general vs shop_general).
+     */
+    protected function getSiteKey(): string
     {
-        return app(SiteContext::class)->scopeableOrDefault();
+        return app(SiteContext::class)->requireSite()->key;
     }
 
     /** Current tenant id; null means the platform rows. */
