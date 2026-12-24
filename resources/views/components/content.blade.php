@@ -1,5 +1,14 @@
+@props([
+    'content' => null,
+    'contentType' => null,
+    'sanitize' => true,
+])
+
 @php
     use Wsmallnews\Support\Enums\ContentType;
+    use Wsmallnews\Support\Features\Content\ContentRenderer;
+
+    $contentType ??= ContentType::Textarea;
 
     // Image content is a JSON array of paths.
     if ($contentType == ContentType::Images) {
@@ -7,6 +16,10 @@
 
         $content = array_values(array_filter(is_array($decoded) ? $decoded : [], fn ($path) => filled($path)));
     }
+
+    $renderedContent = $contentType == ContentType::Images
+        ? null
+        : app(ContentRenderer::class)->render($contentType, $content, $sanitize);
 @endphp
 
 <div class="sn-content-container">
@@ -24,17 +37,13 @@
                 @endforeach
             </div>
         @endif
-    @elseif ($contentType == ContentType::Markdown)
-        <x-markdown class="fi-prose sn-prose">
-            {!! $content !!}
-        </x-markdown>
-    @elseif ($contentType == ContentType::Richtext)
+    @elseif ($contentType == ContentType::Markdown || $contentType == ContentType::Richtext)
         <div class="fi-prose sn-prose">
-            {!! $content !!}
+            {!! $renderedContent !!}
         </div>
     @else
         <div class="sn-content-text">
-            {!! $content !!}
+            {!! $renderedContent !!}
         </div>
     @endif
 </div>

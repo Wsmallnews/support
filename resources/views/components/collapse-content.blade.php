@@ -1,12 +1,15 @@
-@php
-    use Wsmallnews\Support\Enums\ContentType;
-@endphp
-
 @props([
     'content' => null,                    // Content
-    'contentType' => ContentType::Textarea,          // Content type: textarea, markdown or richtext
+    'contentType' => null,                // Content type: textarea, markdown or richtext
+    'sanitize' => true,                   // Sanitize rich text and markdown (off only for trusted content)
     'maxHeight' => 350                    // Default content height
 ])
+
+@php
+    use Wsmallnews\Support\Enums\ContentType;
+
+    $contentType ??= ContentType::Textarea;
+@endphp
 
 <div
     class="sn-collapse-container"
@@ -36,6 +39,7 @@
             <x-sn-support::content
                 :content-type="$contentType"
                 :content="$content"
+                :sanitize="$sanitize"
             />
         </div>
         <div
