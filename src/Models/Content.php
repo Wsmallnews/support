@@ -15,13 +15,10 @@ class Content extends SupportModel
         'content_type' => ContentType::class,
     ];
 
-    /** Boot the model and apply default scope attributes. */
-    protected static function boot(): void
+    /** Fill the tenant from the current context when the row does not carry one. */
+    protected static function booted(): void
     {
-        parent::boot();
-
-        // Auto-fill team_id from the current context (null on platform surfaces)
-        static::creating(function ($model) {
+        static::creating(function ($model): void {
             if (! isset($model->team_id)) {
                 $model->team_id = current_tenant()?->getKey();
             }

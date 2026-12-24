@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Wsmallnews\Support\Support;
 
+use Illuminate\Database\Eloquent\Model;
 use Wsmallnews\Support\Exceptions\SupportException;
 use Wsmallnews\Support\Features\Site\SiteContext;
 
@@ -260,5 +261,28 @@ class Utils
     public static function getExchangeConfig(?string $name = null, mixed $default = null): mixed
     {
         return self::getConfig('exchange' . ($name ? '.' . $name : ''), $default);
+    }
+
+    /** Whether the model uses SoftDeletes and is currently trashed. */
+    public static function isTrashed(Model $model): bool
+    {
+        return method_exists($model, 'trashed') && $model->trashed();
+    }
+
+    /**
+     * Eager-load map that also loads soft-deleted related models.
+     *
+     * @param  array<int, string>  $relations
+     * @return array<string, \Closure>
+     */
+    public static function withTrashedRelations(array $relations): array
+    {
+        $eagerLoads = [];
+
+        foreach ($relations as $relation) {
+            $eagerLoads[$relation] = static fn ($query) => $query->withTrashed();
+        }
+
+        return $eagerLoads;
     }
 }

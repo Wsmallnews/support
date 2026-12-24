@@ -10,6 +10,8 @@ use Filament\Support\Assets\Js;
 use Filament\Support\Facades\FilamentAsset;
 use Filament\Support\Facades\FilamentIcon;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Blade;
@@ -28,6 +30,8 @@ use Wsmallnews\Support\Commands\SupportInstallCommand;
 use Wsmallnews\Support\Commands\SyncExchangeRatesCommand;
 use Wsmallnews\Support\Concerns\RegistersSnConfig;
 use Wsmallnews\Support\Features\Composition\CompositionRegistry;
+use Wsmallnews\Support\Features\Content\ContentRenderer;
+use Wsmallnews\Support\Features\Content\ContentSanitizer;
 use Wsmallnews\Support\Features\Exchange\ExchangeRateProviderManager;
 use Wsmallnews\Support\Features\Feed\FeedRegistry;
 use Wsmallnews\Support\Features\Modules\Module;
@@ -37,6 +41,7 @@ use Wsmallnews\Support\Features\Money\Pricing\PriceableRegistry;
 use Wsmallnews\Support\Features\Search\SearchRegistry;
 use Wsmallnews\Support\Features\Seo\Seo;
 use Wsmallnews\Support\Features\Seo\SeoRegistry;
+use Wsmallnews\Support\Features\Settlement\SettlementDriverRegistry;
 use Wsmallnews\Support\Features\Site\FrontendRegistry;
 use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Features\Site\SiteRegistry;
@@ -84,6 +89,10 @@ class SupportServiceProvider extends PackageServiceProvider
         // Composition registry, keyed by module id
         $this->app->singleton(CompositionRegistry::class);
 
+        // Shared content sanitizer / renderer behind the content Blade components
+        $this->app->singleton(ContentSanitizer::class);
+        $this->app->singleton(ContentRenderer::class);
+
         // Exchange rate providers: a startup registry (extend()) plus config-driven lookup
         $this->app->singleton(ExchangeRateProviderManager::class);
 
@@ -117,6 +126,7 @@ class SupportServiceProvider extends PackageServiceProvider
 
         // Per-site route extensions, keyed by module + module-defined slot
         $this->app->singleton(SiteRouteRegistry::class);
+        $this->app->singleton(SettlementDriverRegistry::class);
 
         // Request-scoped site context (reset per request, Octane-safe)
         $this->app->scoped(SiteContext::class);
@@ -171,6 +181,10 @@ class SupportServiceProvider extends PackageServiceProvider
 
     public function packageBooted(): void
     {
+        // 站点上下文必须先于认证中间件：未登录时认证中间件要拿当前站点生成登录地址。
+        // Laravel 默认按 AuthenticatesRequests 接口把认证中间件提前，这里把站点解析插到它之前。
+        $this->registerSiteContextPriority();
+
         // Plugin settings resolve rows through support's repositories; a
         // missing one only surfaces as a bare factory error later — fail at
         // boot instead.
@@ -275,6 +289,30 @@ class SupportServiceProvider extends PackageServiceProvider
                 ScheduleHelper::configure($task, $exchangeConfig);
             });
         }
+    }
+
+    /**
+     * 站点解析中间件必须先于任何实现 AuthenticatesRequests 的认证中间件执行。
+     * 优先级落在包内注册，宿主无需配置 bootstrap/app.php。
+     */
+    protected function registerSiteContextPriority(): void
+    {
+        $register = function (object $kernel): void {
+            if (method_exists($kernel, 'addToMiddlewarePriorityBefore')) {
+                $kernel->addToMiddlewarePriorityBefore(
+                    AuthenticatesRequests::class,
+                    ResolveSiteContext::class,
+                );
+            }
+        };
+
+        if ($this->app->resolved(HttpKernel::class)) {
+            $register($this->app->make(HttpKernel::class));
+
+            return;
+        }
+
+        $this->app->afterResolving(HttpKernel::class, $register);
     }
 
     protected function getAssetPackageName(): ?string

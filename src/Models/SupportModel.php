@@ -16,6 +16,21 @@ class SupportModel extends Model implements HasModelLabel
     use BelongsToPartition;
     use BelongsToSite;
 
+    /** Data space of this record: the site key and partition frozen on the row. */
+    public function getDataSpace(): array
+    {
+        return [
+            'site' => (string) $this->getSiteKey(),
+            'partition' => $this->getPartition(),
+        ];
+    }
+
+    /** Tenant owning this record (null = platform), read from the row so it holds without a request context. */
+    public function getTenantId(): int | string | null
+    {
+        return $this->getAttribute('team_id');
+    }
+
     /** Default model label. */
     public static function getModelLabel(): string
     {

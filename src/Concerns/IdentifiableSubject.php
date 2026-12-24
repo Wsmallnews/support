@@ -19,9 +19,10 @@ trait IdentifiableSubject
         return $this->getSnName();
     }
 
+    /** An identity has no public description; its email is never exposed as one. */
     public function getSnSubjectDescription(): string | HtmlString | null
     {
-        return $this->getSnEmail();
+        return null;
     }
 
     public function getSnSubjectCoverUrl(): string | HtmlString | null

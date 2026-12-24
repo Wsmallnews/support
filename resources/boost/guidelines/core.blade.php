@@ -217,8 +217,8 @@ CmsPlugin::make()
 
 ### Livewire 基础设施
 
-- `Livewire\Base`：`getAuthUser()` 直接读站点认证身份（无需 trait）；**没有**事务助手，需要事务的组件自己调 `DB::transaction()`（前台没有 panel，不能用 Filament 的 `CanUseDatabaseTransactions`）。
-- Traits：`HasProperties`、`HasContentType`、`HasAuth`（可 `:auth-user` 注入，trait 方法覆盖 Base 的读取，props 优先、站点兜底）、`CanPagination`（scroll / paginator / manual）、`CanBeContained`、`HasCustomRoutes`（`$customRoutes['detail' => 'posts.show']` + `routeUrl()/routeName()`，调用方注入路由名）、`ScopedBySite`（`#[Locked]` 快照 + 站点派生 + 站点配置读取）。
+- `Livewire\Base`：`getAuthUser()` 直接读站点认证身份（无需 trait）；**没有**事务助手。前端 Livewire 中的 Filament Action 在定义处显式 `->databaseTransaction()`；普通 Livewire 方法在入口调 `DB::transaction()`（前台没有 panel，不能用 Filament 的 `CanUseDatabaseTransactions`）。
+- Traits：`HasContentType`、`HasAuth`（可 `:auth-user` 注入，trait 方法覆盖 Base 的读取，props 优先、站点兜底）、`CanPagination`（`snPaginate($query)` 返回 `Pagination`，视图用 `<x-sn-support::pagination :pagination="$pagination">` 包住列表、slot 里写行；scroll / manual / paginator）、`CanBeContained`、`HasCustomRoutes`（`$customRoutes['detail' => 'posts.show']` + `routeUrl()/routeName()`，调用方注入路由名）、`ScopedBySite`（`#[Locked]` 快照 + 站点派生 + 站点配置读取）。
 - `ScopedBySite`：`#[Locked]` 快照 `partition` / `relatedPartition` + `site()` / `siteKey()` / `partition()` / `partitionOf($related)` / `getFrontendOption()`。组件不接收“站点”参数，站点只来自 `SiteContext`；Livewire 更新由持久化站点中间件恢复上下文，组件不再快照 `siteId` / `tenantId`。`snRoute()` **不在** `ScopedBySite`：只有 cms / shop 的页面级 `Livewire\Base` 提供，公共组件用 `HasCustomRoutes` 注入路由名。
 - `HasScopedType`：类型容器解析（`Categoryable` / `Navigationable` 的底座）。宿主用 `typePartition()` 决定容器分区，默认组件自身 `partition()`；类型每请求只查一次、不进 Livewire 快照，`scopedType()` 断言容器与行同 site + partition 后再返回查询条件。
 - 组件配置按模块 frontend 读取：`$this->getFrontendOption($path, $default, $owner = null)`（当前模块 frontend options > 模块 config options > `$default`）。`$owner` 三态：`null` = 组件所属模块（`getOwnerModule()` 经 `ModuleRegistry` 按命名空间反查）、`false` = 只认 frontend 值、字符串 = 指定模块。
@@ -229,7 +229,7 @@ CmsPlugin::make()
 - 面板的站点由 `ResolvePanelSiteContext` 中间件在请求进入时绑定（site = panel，frontend = null），并已注册为 Livewire 持久化中间件；Widget 直接用 `app(SiteContext::class)->site()`；记录级数据仍用 `siteContext($partition)` / `forSite(...)`，租户由 `tenant()` 收口。
 - 面板请求的模块归属读 `app(SiteContext::class)->panelModule()`（由当前 resource/page 配置推导，dashboard/auth 为 null）；需要可生成前台 URL 的入口读 `panelFrontend()`。两者都存在时，`frontend()` 仍然保持 `null`，不要用 panel 的模块替代前台语义。
 - 写法：继承 `Filament\Widgets\Base`，或直接继承 `Filament\Widgets\Widget`；不要再从页面传 `siteId`，也不要在 Widget 中查 `SiteRegistry`。
-- 需要模块归属（如导航路由选项）时，宿主 page 传 `moduleId`，Widget use `Concerns\ResolvesWidgetModule`；不要在 Widget 里静态查 resource 推断模块。
+- 需要宿主 page/resource 的配置信息（`moduleId` / `partition` / `relatedPartition`）时，由宿主在创建 Widget 时传入，Widget use `Concerns\ResolvesWidgetConfiguration`（提供与页面对齐的 `getModuleId()` / `getPartition()` / `getRelatedPartition()` / `getDataSpace()`）；不要在 Widget 里静态查 resource 或从记录猜配置。
 - 需要站点时读上下文：`app(SiteContext::class)->site()` / `requireSite()`；上下文由面板中间件保证存在。
 
 ### 操作者与目标实体接口
@@ -270,7 +270,9 @@ CmsPlugin::make()
 
 - `tokens.css`：设计令牌，主题定制唯一入口；几何令牌按 `lg` 翻转，颜色令牌按 `.dark` 翻转。
 - `utilities.css`：通用 `sn-*` 类（容器、徽章、按钮、文字、空态、骨架屏等）。
+- 前台普通按钮用 `<x-sn-support::button variant="..." size="sm" :icon="...">`（薄封装 `.sn-btn`）；面板内按钮继续用 `x-filament::button`，需要确认/弹窗/表单的交互用 Filament Action。
 - `content.css`：`sn-prose` 正文排版。
+- 内容展示统一走 `x-sn-support::content` 与 `x-sn-support::collapse-content`（底层 `Features\Content\ContentRenderer` + `ContentSanitizer`，基于 `symfony/html-sanitizer`）：富文本和 Markdown 默认白名单过滤，纯文本转义并保留换行，`<pre><code>` 中的代码原样显示；仅明确可信的内容传 `:sanitize="false"`。调用方只传真实 `contentType` 与原始内容，由组件按类型决定渲染与外壳（Markdown / 富文本使用 `.fi-prose.sn-prose`）。
 - `filament.css`：`sn-filament-*`，依赖 Filament 内部 DOM，**仅继承 support 的包可用**。
 
 规则：
@@ -290,6 +292,8 @@ CmsPlugin::make()
 | `Utils::getModel($name, $throw = true)` | 读模型类名，`false` 时允许 null |
 | `Utils::getContentModel()` / `getCompositionModel()` / `getPageModel()` / `getScheduledTaskModel()` | 各模型类名 |
 | `Utils::getFilesystemDisk()` | 磁盘，回落到 Filament 默认盘 |
+| `Utils::isTrashed($model)` | 模型是否启用软删且已软删 |
+| `Utils::withTrashedRelations($relations)` | 预加载关联时包含软删记录的 `withTrashed()` 映射 |
 | `sn_money()` | 金额服务 |
 | `sn_route()` | 租户感知路由 |
 | `generate_slug()` | 标题转 slug（空结果兜底随机串） |

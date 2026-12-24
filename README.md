@@ -78,7 +78,7 @@ All keys live in `config/sn/support.php` (read as `config('sn.support.*')`):
 
 - **SupportModel** — base class for every package model, with `BelongsToSite` / `BelongsToPartition` and tenant awareness.
 - **Site & partition scopes** — `siteContext()`, `forSite()` and the tenant axis.
-- **Content** — polymorphic content storage for `textarea`, `richtext`, `markdown` and `images`.
+- **Content** — polymorphic content storage for `textarea`, `richtext`, `markdown` and `images`; `Features\Content\ContentRenderer` + `ContentSanitizer` render it for display. `<x-sn-support::content :content-type :content>` keeps rich text and Markdown sanitized by default (allow-list via `symfony/html-sanitizer`), escapes plain text and keeps line breaks, and accepts `:sanitize="false"` only for content known to be trusted. `collapse-content` delegates to it and forwards `sanitize`.
 - **Composition**, **Page**, **Tag**, **ScheduledTask**, **SmsLog**, **Activity** models.
 
 ### Filament component factories
@@ -96,10 +96,9 @@ Factories apply `config('sn.support.*')` defaults. When you use a factory, do no
 
 | Trait | Description |
 |---|---|
-| `HasProperties` | `getProperty()` / `setProperty()` over a property bag |
-| `HasContentType` | Content type property (textarea, richtext, markdown, images) |
+| `HasContentType` | Changeable content type of the editor (`getContentType()`; null follows the overridable `defaultContentType()`); never describes stored rows |
 | `HasAuth` | Auth user management, `authUser()` / `hasAuthUser()` |
-| `CanPagination` | Scroll, paginator and manual modes; includes `WithPagination` |
+| `CanPagination` | `snPaginate()` plus `<x-sn-support::pagination>`: scroll, manual and paginator modes; includes `WithPagination` |
 | `CanBeContained` | Whether the component renders its own container |
 | `ScopedBySite` | `#[Locked]` `$partition` / `$relatedPartition`; site from `SiteContext` (restored by persistent middleware), partition from the declaration |
 | `HasModuleContext` | Config lookup for a component reused by another module |
@@ -181,26 +180,53 @@ ColumnComponents::morphColumn('causer_type', 'Causer', fn ($r) => $r->causer, fn
 ### Livewire
 
 ```php
+use Livewire\WithoutUrlPagination;
 use Wsmallnews\Support\Livewire\Base;
 use Wsmallnews\Support\Livewire\Concerns\CanPagination;
-use Wsmallnews\Support\Livewire\Concerns\HasProperties;
 
 class CommentList extends Base
 {
     use CanPagination;
-    use HasProperties;
+    use WithoutUrlPagination;   // remove to keep the page in the URL
 
-    public string $pageType = 'scroll';   // scroll, paginator or manual
-    public int $perPage = 10;
-
-    public function loadComments(): void
+    public function render()
     {
-        $this->comments = $this->withPagination(
-            Comment::query(),
-            fingerprint: implode('|', [$this->search, $this->sort]),
-        );
+        $pagination = $this->snPaginate(Comment::query()->where('post_id', $this->postId)->latest()->latest('id'));
+
+        return view('sn-comment::livewire.components.comments', [
+            'comments' => $pagination->items,
+            'pagination' => $pagination,
+        ]);
     }
 }
+```
+
+The list is the slot of the pagination component:
+
+```blade
+<x-sn-support::pagination :pagination="$pagination">
+    @foreach ($comments as $comment)
+        <livewire:sn-comment::components.comment :comment="$comment" :key="'comment-' . $comment->id" />
+    @endforeach
+</x-sn-support::pagination>
+```
+
+`$pageType` (`scroll`, `manual` or `paginator`) and `$perPage` are public properties, so a host may set them per instance. Scroll and manual modes re-read the first `page × perPage` rows on every render: nothing is merged across requests, so a re-render for any other reason (a row button, a modal) never appends the same rows twice. A different query (filters, sort) starts the list over from page one; its identity is derived from the SQL and bindings, so components write no fingerprint. Eloquent's temporary self-join aliases (`laravel_reserved_N`) are normalized before hashing so a self-relation `withCount` keeps the same identity across requests. Pass `queryId:` only when the bindings change on every request (`now()`).
+
+`paginator` mode uses Laravel's paginator and renders its links. The page name is the query string key (`pageName: 'replies'` gives `?replies=2`) unless the component uses `WithoutUrlPagination`. A URL-bound list adds one browser history entry per page, which is Livewire's own behaviour; a scrolling list usually should not bind the page at all.
+
+Give the query a total order: end it with `->latest('id')` when the sort column can repeat (`->latest()` alone sorts by a second-precision timestamp). Rows with an equal sort key may swap places between two reads, and the next page would then repeat or skip rows.
+
+Named slots: `controls` replaces the default controls (inside the panel, put `x-filament::pagination` in it); `empty` is rendered when the page has no row instead of the default, which is nothing. Put the shared empty state in it:
+
+```blade
+<x-sn-support::pagination :pagination="$pagination">
+    <ul>@foreach ($comments as $comment) <li wire:key="comment-{{ $comment->id }}">{{ $comment->body }}</li> @endforeach</ul>
+
+    <x-slot:empty>
+        <x-sn-support::empty :icon="Heroicon::OutlinedDocumentText" :heading="__('No comments yet')" :contained="false" />
+    </x-slot:empty>
+</x-sn-support::pagination>
 ```
 
 Components own their transactions: a frontend page has no panel, so it calls
@@ -211,8 +237,6 @@ DB::transaction(function () use ($flow): void {
     $flow->create();
 });
 ```
-
-`withPagination()` caches by page and fingerprint, so pass a fingerprint that covers every condition affecting the result set. Call `resetPagination()` after data changes.
 
 ### Scope
 
@@ -771,6 +795,7 @@ Include `resources/css/index.css` from your app stylesheet:
 
 - `tokens.css` — design tokens; the only entry point for theming. Geometric tokens flip at `lg`, colour tokens in `.dark`.
 - `utilities.css` — shared `sn-*` utilities (containers, badges, buttons, text, empty states, skeletons).
+- Frontend buttons use `<x-sn-support::button variant="ghost-primary" size="sm" :icon="...">` (thin wrapper over `.sn-btn`); panel controls keep using `x-filament::button`. Actions that need confirmation, forms or modals remain Filament Actions.
 - `content.css` — `sn-prose` typography for rendered content.
 - `filament.css` — `sn-filament-*` overrides that depend on Filament internals, available only to packages that inherit support.
 
@@ -792,6 +817,8 @@ Conventions:
 | `Utils::getContentModel()` / `getCompositionModel()` / `getPageModel()` / `getScheduledTaskModel()` / `getSmsLogModel()` | Configured model classes |
 | `Utils::getFilesystemDisk()` | Upload disk, falling back to Filament's default |
 | `Utils::getTenantModel()` | Configured tenant model |
+| `Utils::isTrashed($model)` | Whether the model uses `SoftDeletes` and is currently trashed |
+| `Utils::withTrashedRelations(array $relations)` | Eager-load map that includes soft-deleted related models |
 | `generate_slug()` | Slug with word-boundary truncation and a random fallback |
 | `text_highlight($text, $query)` | Escaped keyword highlighting with `<mark>` |
 | `sn_badge_color()` / `sn_text_color()` | Semantic colour to class and style |
