@@ -49,6 +49,7 @@ trait HasScopedType
         return $this->resolvedType = $this->typeModel()::query()
             ->siteContext($this->typePartition())
             ->when($typeId, fn ($query) => $query->whereKey($typeId))
+            ->orderBy('id')
             ->first();
     }
 

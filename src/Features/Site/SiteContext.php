@@ -94,8 +94,14 @@ final class SiteContext
         $this->authUserResolved = false;
     }
 
-    /** Run a callback with the given site bound, restoring the previous context afterwards. */
-    public function run(Site | string $site, callable $callback, ?Model $tenant = null): mixed
+    /**
+     * Run a callback with the given site bound, restoring the previous context afterwards.
+     *
+     * Passing a module also binds that module's frontend on the site, so
+     * frontend options are available inside the callback. Whether to loop sites
+     * or frontends is the caller's decision.
+     */
+    public function run(Site | string $site, callable $callback, ?Model $tenant = null, ?string $module = null): mixed
     {
         $previous = [
             $this->site,
@@ -108,9 +114,20 @@ final class SiteContext
             $this->panelFrontend,
         ];
 
-        $site instanceof Site
-            ? $this->set($site, null, $tenant)
-            : $this->setKey($site, null, $tenant);
+        $resolvedSite = $site instanceof Site
+            ? $site
+            : app(SiteRegistry::class)->require($site);
+
+        $frontend = null;
+
+        if ($module !== null) {
+            $frontend = $resolvedSite->frontend($module)
+                ?? throw new InvalidSiteException(
+                    "Module [{$module}] has no frontend on site [{$resolvedSite->key}]."
+                );
+        }
+
+        $this->set($resolvedSite, $frontend, $tenant);
 
         try {
             return $callback($this->site, $this);
