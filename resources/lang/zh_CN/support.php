@@ -5,7 +5,6 @@ return [
     'expand_all' => '展开全部',
     'collapse' => '收起',
     'loading_more' => '正在加载更多',
-    'no_more_data' => '暂没有更多数据',
     'reached_bottom' => '已经到底啦',
     'load_more' => '展开更多',
     'province' => '省',

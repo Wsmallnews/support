@@ -10,10 +10,11 @@ use Wsmallnews\Support\Livewire\Concerns\ScopedBySite;
 /**
  * Site-bound base of every frontend component.
  *
- * There is no transaction helper here on purpose: a component that needs one
- * wraps the work in DB::transaction() itself, the same call a console command or
- * a job makes. Filament's CanUseDatabaseTransactions would tie the switch to the
- * current panel, which a frontend page does not have.
+ * There is no transaction helper here on purpose: a frontend Filament Action turns on
+ * databaseTransaction() in its definition, while a plain Livewire method, console command
+ * or job wraps its entry work in DB::transaction() itself. Filament's
+ * CanUseDatabaseTransactions would tie the switch to the current panel, which a frontend
+ * page does not have.
  */
 class Base extends Component
 {

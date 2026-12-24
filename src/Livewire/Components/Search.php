@@ -7,7 +7,6 @@ use Illuminate\Support\HtmlString;
 use Wsmallnews\Support\Facades\Search as SearchFacade;
 use Wsmallnews\Support\Features\Site\Site;
 use Wsmallnews\Support\Features\Site\SiteContext;
-use Wsmallnews\Support\Livewire\Concerns\HasProperties;
 
 /**
  * Frontend search component. Sources come from SearchRegistry; the component only handles
@@ -15,8 +14,6 @@ use Wsmallnews\Support\Livewire\Concerns\HasProperties;
  */
 class Search extends Base
 {
-    use HasProperties;
-
     public ?string $query = null;
 
     /** Per-source result limit; null uses the source or global config. */

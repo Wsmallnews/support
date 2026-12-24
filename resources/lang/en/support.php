@@ -5,7 +5,6 @@ return [
     'expand_all' => 'Expand All',
     'collapse' => 'Collapse',
     'loading_more' => 'Loading more',
-    'no_more_data' => 'No more data',
     'reached_bottom' => 'You have reached the bottom',
     'load_more' => 'Load More',
     'province' => 'Province',

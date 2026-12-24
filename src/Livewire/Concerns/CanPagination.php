@@ -4,132 +4,80 @@ namespace Wsmallnews\Support\Livewire\Concerns;
 
 use Illuminate\Contracts\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Pagination\Paginator;
+use Livewire\Attributes\Locked;
 use Livewire\WithPagination;
+use Wsmallnews\Support\Features\Pagination\Pagination;
 
 trait CanPagination
 {
     use WithPagination;
 
-    /** Pagination mode. */
-    public string $pageType = 'scroll';      // scroll, paginator or manual
+    /** Pagination mode: scroll, manual or paginator. */
+    public string $pageType = 'scroll';
 
-    /** Page parameter name. */
+    /** Page parameter name; also the query string key when the page is bound to the URL. */
     public string $pageName = 'page';
 
     /** Items per page. */
     public int $perPage = 10;
 
-    /** Last loaded page; 0 forces a fresh start that replaces instead of merging. */
-    public int $loadedPage = 0;
+    /** Identity of the query behind each page name; a different query is a different list. */
+    #[Locked]
+    public array $paginationQueryIds = [];
 
-    /** Pagination metadata. */
-    public array $pageInfo = [];
-
-    /** Fingerprint of the last query; with $loadedPage it forms the cache key. */
-    public ?string $loadedFingerprint = null;
+    /** Highest page a scroll or manual list loads; the page of a URL-bound list is client input. */
+    protected int $maxPaginationPages = 100;
 
     /**
-     * Pagination links.
+     * Page a query: the rows to render plus what <x-sn-support::pagination> draws.
      *
-     * @var string
+     * @param  string|null  $queryId  Fixes the identity of a query whose bindings change on every
+     *                                request (now()); null derives it from the SQL and bindings
      */
-    protected $links = null;
-
-    public function pageType(string $pageType)
+    public function snPaginate(Builder $builder, ?string $pageName = null, ?string $pageType = null, ?int $perPage = null, ?string $queryId = null): Pagination
     {
-        $this->pageType = $pageType;
+        $pageName ??= $this->pageName;
+        $pageType ??= $this->pageType;
+        $perPage = max(1, $perPage ?? $this->perPage);
 
-        return $this;
-    }
+        $queryId ??= $this->paginationQueryId($builder);
 
-    public function getPageType(): string
-    {
-        return $this->pageType;
-    }
+        // Only a recorded identity that changed starts the list over: the first render must keep
+        // the page the URL carries.
+        $knownId = $this->paginationQueryIds[$pageName] ?? null;
 
-    /** Reset the pagination cache so the next render re-queries from page one. */
-    public function resetPagination(): void
-    {
-        $this->loadedPage = 0;
-        $this->resetPage($this->pageName);
+        if ($knownId !== null && $knownId !== $queryId) {
+            $this->resetPage($pageName);
+        }
+
+        $this->paginationQueryIds[$pageName] = $queryId;
+
+        if ($pageType === 'paginator') {
+            /** @var LengthAwarePaginator $paginator */
+            $paginator = $builder->paginate($perPage, pageName: $pageName);
+
+            return new Pagination($pageName, $pageType, $paginator->currentPage(), $perPage, $paginator->getCollection(), $paginator->hasMorePages(), $paginator);
+        }
+
+        // Every render re-reads the first page × perPage rows. Nothing is carried over between
+        // requests, so a re-render for any other reason can never append the same rows twice.
+        $page = min(max((int) $this->getPage($pageName), 1), $this->maxPaginationPages);
+        $limit = $page * $perPage;
+        $rows = $builder->limit($limit + 1)->get();
+
+        return new Pagination($pageName, $pageType, $page, $perPage, $rows->take($limit)->values(), $rows->count() > $limit && $page < $this->maxPaginationPages);
     }
 
     /**
-     * Run a paginated query.
-     *
-     * @param  Builder  $builder  Eloquent query
-     * @param  string  $fingerprint  Identifies the query conditions; a change resets pagination,
-     *                               so it must cover everything that affects the result set
+     * Identity of a query derived from its SQL and bindings. Eloquent numbers the temporary
+     * aliases of self-join subqueries (`laravel_reserved_0`, `laravel_reserved_1`, ...) per
+     * process, so they are normalized away: the same query must keep the same identity across
+     * requests and not reset the page.
      */
-    public function withPagination(Builder $builder, string $fingerprint)
+    protected function paginationQueryId(Builder $builder): string
     {
-        // Fingerprint changed: full reset (clear cache, back to page one)
-        if ($fingerprint !== $this->loadedFingerprint) {
-            $this->resetPagination();
-            $this->loadedFingerprint = $fingerprint;
-        }
+        $sql = preg_replace('/laravel_reserved_\d+/', 'laravel_reserved', $builder->toSql());
 
-        $requestedPage = $this->getPage($this->pageName);
-
-        // Cache hit: same page, same fingerprint, already loaded
-        if ($requestedPage === $this->loadedPage && $this->loadedPage > 0) {
-            return $this->getCurrents();
-        }
-
-        // Fresh start replaces instead of merging
-        $isFreshStart = ($this->loadedPage === 0);
-
-        if ($this->getPageType() == 'paginator') {
-            /** @var LengthAwarePaginator $current */
-            $current = $builder->paginate($this->perPage, pageName: $this->pageName);
-            $collections = $current->getCollection();        // Underlying collection
-        } else {
-            /** @var Paginator $current */
-            $current = $builder->simplePaginate($this->perPage, pageName: $this->pageName);
-            $collections = $isFreshStart
-                ? collect($current->items())
-                : $this->getCurrents()->merge($current->items());
-        }
-
-        // Remember the page
-        $this->loadedPage = $requestedPage;
-
-        // Pagination links
-        $this->links = $current->links();
-
-        // Pagination metadata
-        $this->pageInfo = [
-            'count' => $current->count(),                                       // Total results of the current query
-            'per_page' => $current->perPage(),                                  // Page size
-            'current_page' => $current->currentPage(),                          // Current page
-            'load_status' => 'loading',                                         // Loading state
-            'is_last_page' => 0,                                                // Not the last page by default
-        ];
-
-        if ($this->getPageType() == 'paginator') {
-            $this->pageInfo['total'] = $current->total();                  // Total matching rows
-            $this->pageInfo['last_page'] = $current->lastPage();           // Last page number
-
-            if ($this->pageInfo['current_page'] >= $this->pageInfo['last_page']) {
-                $this->pageInfo['is_last_page'] = 1;
-                $this->pageInfo['load_status'] = 'nomore';
-
-                if ($this->pageInfo['current_page'] == 1 && $this->pageInfo['count'] <= 0) {
-                    $this->pageInfo['load_status'] = 'empty';
-                }
-            }
-        } else {
-            if ($this->pageInfo['count'] < $this->pageInfo['per_page']) {
-                $this->pageInfo['is_last_page'] = 1;
-                $this->pageInfo['load_status'] = 'nomore';
-
-                if ($this->pageInfo['current_page'] == 1 && $this->pageInfo['count'] <= 0) {
-                    $this->pageInfo['load_status'] = 'empty';
-                }
-            }
-        }
-
-        return $collections;
+        return md5($sql . serialize($builder->getConnection()->prepareBindings($builder->getBindings())));
     }
 }
