@@ -3,21 +3,18 @@
 namespace Wsmallnews\Support\Filament\Widgets;
 
 use Filament\Widgets\Widget;
+use Wsmallnews\Support\Filament\Concerns\HasPartition;
 use Wsmallnews\Support\Filament\Widgets\Concerns\ResolvesWidgetConfiguration;
 
 /**
  * Base for Filament widgets that render inside a panel.
  *
- * The panel binds its site in `SiteContext`; module and partition information
- * come from the rendering page/resource through the widget configuration props.
+ * A widget's data context (site, moduleId, partition) is passed explicitly by
+ * the rendering page/resource. Its permission nodes always belong to the
+ * widget's own module and the main partition.
  */
 abstract class Base extends Widget
 {
+    use HasPartition;
     use ResolvesWidgetConfiguration;
-
-    /** Widgets embedded in a page/resource without a partition prop share the main partition. */
-    public static function getDefaultPartition(): ?string
-    {
-        return 'main';
-    }
 }

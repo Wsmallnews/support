@@ -6,14 +6,18 @@ use Livewire\Attributes\Locked;
 use Wsmallnews\Support\Features\Site\SiteContext;
 
 /**
- * Host page/resource configuration a panel widget cannot resolve on its own.
+ * Data context a panel widget cannot infer from the host page or resource.
  *
- * A widget is not registered through the page/resource configuration system, so
- * its module, partition and related partitions are passed in by the rendering
- * page, mirroring the getters on CanBeConfigured.
+ * The rendering page/resource passes site, module and partition explicitly,
+ * mirroring the getters on CanBeConfigured. Permission scope is not derived
+ * from these values: a widget's permission nodes always belong to the widget's
+ * own module and the main partition.
  */
 trait ResolvesWidgetConfiguration
 {
+    #[Locked]
+    public ?string $site = null;
+
     #[Locked]
     public ?string $moduleId = null;
 
@@ -23,6 +27,11 @@ trait ResolvesWidgetConfiguration
     /** Related resources keyed by relation name; each value is a partition. */
     #[Locked]
     public array $relatedPartition = [];
+
+    public function getSite(): string
+    {
+        return filled($this->site) ? (string) $this->site : app(SiteContext::class)->requireSite()->key;
+    }
 
     public function getModuleId(): ?string
     {
@@ -51,7 +60,7 @@ trait ResolvesWidgetConfiguration
     public function getDataSpace(): array
     {
         return [
-            'site' => app(SiteContext::class)->requireSite()->key,
+            'site' => $this->getSite(),
             'partition' => $this->getPartition(),
         ];
     }

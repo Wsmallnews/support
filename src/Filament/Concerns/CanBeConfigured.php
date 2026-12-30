@@ -152,15 +152,6 @@ trait CanBeConfigured
             ?? 'main');
     }
 
-    /**
-     * Default partition declared on the class. A registration entry may override
-     * it with 'partition'.
-     */
-    public static function getDefaultPartition(): ?string
-    {
-        return null;
-    }
-
     /** Partition declared for one related key, else this component's own. */
     public static function getRelatedPartition(string $related): string
     {

@@ -22,12 +22,6 @@ trait RequiresConfiguration
         throw InvalidScopeException::missingComponentConfiguration(static::class, 'partition');
     }
 
-    /** No partition declared by default; a component or its registration may declare one. */
-    public static function getDefaultPartition(): ?string
-    {
-        return null;
-    }
-
     /**
      * @throws InvalidScopeException
      */

@@ -128,8 +128,6 @@ class ResourceBundle
     public function except(array $classes): static
     {
         foreach ($this->normalise($classes, nullableScalarValue: true) as $class => $partition) {
-            $this->assertInBundle($class);
-
             $this->excluded[$class] = $partition;
         }
 
@@ -191,7 +189,7 @@ class ResourceBundle
 
             $overrides = $this->resolveRelations($class, $overrides);
 
-            if ($this->partition !== null && ! array_key_exists('partition', $overrides)) {
+            if ($this->partition !== null && $this->usesPartition($class) && ! array_key_exists('partition', $overrides)) {
                 $overrides['partition'] = $this->partition;
             }
 
@@ -261,6 +259,12 @@ class ResourceBundle
         }
 
         return $overrides;
+    }
+
+    /** @param  class-string  $class */
+    protected function usesPartition(string $class): bool
+    {
+        return ! method_exists($class, 'hasPartition') || $class::hasPartition() !== false;
     }
 
     /** @param  class-string  $class */

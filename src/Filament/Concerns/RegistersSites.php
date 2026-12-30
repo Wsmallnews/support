@@ -34,6 +34,9 @@ trait RegistersSites
     /** @var array<class-string|string, mixed> */
     protected array $sitePages = [];
 
+    /** @var array<class-string<string>, bool> */
+    protected array $bundles = [];
+
     /**
      * Declare this plugin's frontend entry. The data space is not chosen here:
      * it is the panel's site. Omitted prefix means the plugin's short name.
@@ -87,9 +90,16 @@ trait RegistersSites
     /** Register a package's components as one unit (see ResourceBundle). */
     public function bundle(ResourceBundle $bundle): static
     {
+        $this->bundles[$bundle::class] = true;
+
         $entries = $bundle->toArray();
 
         return $this->resources($entries['resources'])->pages($entries['pages']);
+    }
+
+    public function hasBundle(string $bundleClass): bool
+    {
+        return isset($this->bundles[$bundleClass]);
     }
 
     /** Register the plugin's frontends and its components on the panel's site. */
@@ -102,13 +112,16 @@ trait RegistersSites
         $resources = [];
         $pages = [];
         $seen = [];
+        $seenPartitions = [];
 
         foreach ([...$this->resourceEntries(), ...$this->pageEntries()] as [$class, $overrides]) {
             $key = $this->configurationKey($class, $overrides);
+            $partition = $this->declaredPartition($class, $overrides);
 
             $this->assertUniqueConfiguration($class, $key, $seen);
+            $this->assertUniquePartition($class, $partition ?? 'main', $seenPartitions);
 
-            $configuration = $this->buildConfiguration($class, $key, $overrides);
+            $configuration = $this->buildConfiguration($class, $key, $overrides, $partition);
             $this->assertSlugAvailable($panel, $configuration, $resources, $pages);
 
             if ($configuration instanceof ResourceConfiguration) {
@@ -151,6 +164,61 @@ trait RegistersSites
         }
 
         $seen[$identity] = $class;
+    }
+
+    /**
+     * Partition a registration writes to; null means the implicit site base scope
+     * and is left unset on the configuration. Components using HasPartition can
+     * only resolve to main.
+     */
+    protected function declaredPartition(string $class, array $overrides): ?string
+    {
+        $partition = filled($overrides['partition'] ?? null)
+            ? (string) $overrides['partition']
+            : $this->defaultPartition($class);
+
+        if (! $this->usesPartition($class)) {
+            if ($partition !== null && $partition !== 'main') {
+                throw InvalidSiteException::unsupportedPartition($class, $partition);
+            }
+
+            return 'main';
+        }
+
+        return $partition;
+    }
+
+    protected function defaultPartition(string $class): ?string
+    {
+        if (! method_exists($class, 'getDefaultPartition')) {
+            return null;
+        }
+
+        $partition = $class::getDefaultPartition();
+
+        return filled($partition) ? (string) $partition : null;
+    }
+
+    /** A class using HasPartition declares that it has no partition of its own. */
+    protected function usesPartition(string $class): bool
+    {
+        return ! method_exists($class, 'hasPartition') || $class::hasPartition() !== false;
+    }
+
+    /**
+     * The same component class may be mounted in several partitions, never twice
+     * in the same one on a site: those registrations would share the same data
+     * space and permission nodes.
+     *
+     * @param  array<class-string, array<string, bool>>  $seen
+     */
+    protected function assertUniquePartition(string $class, string $partition, array &$seen): void
+    {
+        if (isset($seen[$class][$partition])) {
+            throw InvalidSiteException::duplicatePartition('panel', $class, $partition);
+        }
+
+        $seen[$class][$partition] = true;
     }
 
     /**
@@ -212,7 +280,7 @@ trait RegistersSites
         return "{$plugin}-{$slug}";
     }
 
-    protected function buildConfiguration(string $class, string $key, array $overrides): ResourceConfiguration | PageConfiguration
+    protected function buildConfiguration(string $class, string $key, array $overrides, ?string $partition = null): ResourceConfiguration | PageConfiguration
     {
         $configuration = $class::make($key);
 
@@ -229,13 +297,8 @@ trait RegistersSites
 
         // A component names the slice of the site it writes to; the site itself
         // is never passed in, it is the panel's.
-        if (method_exists($configuration, 'partition')) {
-            $partition = $overrides['partition']
-                ?? (method_exists($class, 'getDefaultPartition') ? $class::getDefaultPartition() : null);
-
-            if (filled($partition)) {
-                $configuration->partition((string) $partition);
-            }
+        if ($partition !== null && method_exists($configuration, 'partition')) {
+            $configuration->partition($partition);
         }
 
         if (method_exists($configuration, 'moduleId') && blank($configuration->getModuleId())) {

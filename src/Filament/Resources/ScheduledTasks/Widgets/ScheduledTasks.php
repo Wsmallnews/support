@@ -2,16 +2,23 @@
 
 namespace Wsmallnews\Support\Filament\Resources\ScheduledTasks\Widgets;
 
-use Filament\Widgets\Widget;
 use Illuminate\Database\Eloquent\Model;
 use Livewire\Attributes\Reactive;
+use Wsmallnews\Support\Filament\Concerns\AuthorizesPanelWidget;
+use Wsmallnews\Support\Filament\Widgets\Base;
 use Wsmallnews\Support\Livewire\Concerns\CanBeContained;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 
 /** Shows the scheduled tasks of a record, for footer or header widgets on detail pages. */
-class ScheduledTasks extends Widget
+class ScheduledTasks extends Base
 {
+    use AuthorizesPanelWidget;
     use CanBeContained;
+
+    public static function getPermissionGroup(): string
+    {
+        return 'scheduled_task';
+    }
 
     #[Reactive]
     public ?Model $record = null;
