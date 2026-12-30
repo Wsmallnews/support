@@ -23,6 +23,9 @@ class SupportInstallCommand extends PackageInstallCommand
             // Activity Log
             ['provider' => 'Spatie\\Activitylog\\ActivitylogServiceProvider', 'tag' => 'activitylog-config', 'label' => 'activitylog config'],
             ['provider' => 'Spatie\\Activitylog\\ActivitylogServiceProvider', 'tag' => 'activitylog-migrations', 'label' => 'activitylog migrations'],
+            // Laravel Permission
+            ['provider' => 'Spatie\\Permission\\PermissionServiceProvider', 'tag' => 'permission-config', 'label' => 'permission config'],
+            ['provider' => 'Spatie\\Permission\\PermissionServiceProvider', 'tag' => 'permission-migrations', 'label' => 'permission migrations'],
         ]);
     }
 }

@@ -171,6 +171,23 @@ class InvalidSiteException extends InvalidArgumentException
         );
     }
 
+    /** One site cannot register the same class in the same effective partition twice. */
+    public static function duplicatePartition(string $siteId, string $class, string $partition): self
+    {
+        return new self(
+            "Component [{$class}] is registered more than once on site [{$siteId}] in partition [{$partition}]. "
+            . "Give each registration its own partition (bundle partition() or entry 'partition')."
+        );
+    }
+
+    /** A component without partition support can only be registered in main. */
+    public static function unsupportedPartition(string $class, string $partition): self
+    {
+        return new self(
+            "Component [{$class}] declares no partition support and can only be registered in [main], not [{$partition}]."
+        );
+    }
+
     /** One site cannot register the same class under the same configuration key twice. */
     public static function duplicateConfiguration(string $siteId, string $class, string $key): self
     {

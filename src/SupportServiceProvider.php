@@ -2,6 +2,7 @@
 
 namespace Wsmallnews\Support;
 
+use Filament\Facades\Filament;
 use Filament\Panel;
 use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Assets\Asset;
@@ -12,13 +13,17 @@ use Filament\Support\Facades\FilamentIcon;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Number;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use RalphJSmit\Livewire\Urls\Middleware\LivewireUrlsMiddleware;
+use RuntimeException;
 use Spatie\Activitylog\Support\Config as ActivitylogConfig;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -28,6 +33,7 @@ use Wsmallnews\Support\Commands\ChangeBaseCurrencyCommand;
 use Wsmallnews\Support\Commands\RunScheduledTasksCommand;
 use Wsmallnews\Support\Commands\SupportInstallCommand;
 use Wsmallnews\Support\Commands\SyncExchangeRatesCommand;
+use Wsmallnews\Support\Commands\SyncPermissionsCommand;
 use Wsmallnews\Support\Concerns\RegistersSnConfig;
 use Wsmallnews\Support\Features\Composition\CompositionRegistry;
 use Wsmallnews\Support\Features\Content\ContentRenderer;
@@ -38,6 +44,10 @@ use Wsmallnews\Support\Features\Modules\Module;
 use Wsmallnews\Support\Features\Modules\ModuleRegistry;
 use Wsmallnews\Support\Features\Money\CurrencyResolver;
 use Wsmallnews\Support\Features\Money\Pricing\PriceableRegistry;
+use Wsmallnews\Support\Features\Permission\PermissionGroup;
+use Wsmallnews\Support\Features\Permission\PermissionManager;
+use Wsmallnews\Support\Features\Permission\PermissionRegistry;
+use Wsmallnews\Support\Features\Permission\PermissionSynchronizer;
 use Wsmallnews\Support\Features\Search\SearchRegistry;
 use Wsmallnews\Support\Features\Seo\Seo;
 use Wsmallnews\Support\Features\Seo\SeoRegistry;
@@ -51,6 +61,7 @@ use Wsmallnews\Support\Helpers\ScheduleHelper;
 use Wsmallnews\Support\Http\Middleware\ResolvePanelSiteContext;
 use Wsmallnews\Support\Http\Middleware\ResolveSeo;
 use Wsmallnews\Support\Http\Middleware\ResolveSiteContext;
+use Wsmallnews\Support\Policies\PanelResourcePolicy;
 use Wsmallnews\Support\Settings\Listeners\LogSettingsActivity;
 use Wsmallnews\Support\Support\BuilderMacros;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
@@ -123,6 +134,11 @@ class SupportServiceProvider extends PackageServiceProvider
         // Site registry (one site per panel, filled while panels are constructed)
         $this->app->singleton(FrontendRegistry::class);
         $this->app->singleton(SiteRegistry::class);
+
+        // Package-declared permission groups and the panel-aware permission manager
+        $this->app->singletonIf(PermissionRegistry::class);
+        $this->app->singleton(PermissionManager::class);
+        $this->app->singleton(PermissionSynchronizer::class);
 
         // Per-site route extensions, keyed by module + module-defined slot
         $this->app->singleton(SiteRouteRegistry::class);
@@ -201,6 +217,63 @@ class SupportServiceProvider extends PackageServiceProvider
             'settings' => SettingsProperty::class,
         ]);
 
+        $registry = $this->app->make(PermissionRegistry::class);
+
+        $registry->register(new PermissionGroup(
+            module: static::$name,
+            key: 'role',
+            label: fn (): string => __('sn-support::permission.role.plural_model_label'),
+            abilities: [
+                'viewAny' => fn (): string => __('sn-support::permission.abilities.view_any'),
+                'view' => fn (): string => __('sn-support::permission.abilities.view'),
+                'create' => fn (): string => __('sn-support::permission.abilities.create'),
+                'update' => fn (): string => __('sn-support::permission.abilities.update'),
+                'delete' => fn (): string => __('sn-support::permission.abilities.delete'),
+                'deleteAny' => fn (): string => __('sn-support::permission.abilities.delete_any'),
+            ],
+        ));
+
+        $registry->register(PermissionGroup::crud(
+            module: static::$name,
+            key: 'activity_log',
+            label: fn (): string => __('sn-support::activity.activity_log_resource.plural_model_label'),
+            abilities: ['viewAny', 'view', 'delete', 'deleteAny', 'export', 'revert'],
+        ));
+
+        $registry->register(PermissionGroup::crud(
+            module: static::$name,
+            key: 'composition',
+            label: fn (): string => __('sn-support::composition.resource.plural_model_label'),
+            abilities: ['viewAny', 'view', 'create', 'update', 'delete', 'deleteAny', 'restore', 'restoreAny', 'forceDelete', 'forceDeleteAny', 'reorder'],
+        ));
+
+        $registry->register(PermissionGroup::crud(
+            module: static::$name,
+            key: 'page',
+            label: fn (): string => __('sn-support::page.resource.plural_model_label'),
+            abilities: ['viewAny', 'view', 'create', 'update', 'delete', 'deleteAny', 'restore', 'restoreAny', 'forceDelete', 'forceDeleteAny', 'reorder'],
+        ));
+
+        $registry->register(PermissionGroup::crud(
+            module: static::$name,
+            key: 'exchange_rate',
+            label: fn (): string => __('sn-support::exchange_rate.resource.plural_model_label'),
+        ));
+
+        $registry->register(PermissionGroup::crud(
+            module: static::$name,
+            key: 'scheduled_task',
+            label: fn (): string => __('sn-support::scheduled_task.resource.plural_model_label'),
+            abilities: ['viewAny', 'view', 'delete', 'deleteAny'],
+        ));
+
+        $registry->register(PermissionGroup::crud(
+            module: static::$name,
+            key: 'currency_pricing',
+            label: fn (): string => __('sn-support::currency_pricing.resource.plural_model_label'),
+            abilities: ['viewAny', 'view', 'update'],
+        ));
+
         // Log setting changes
         Event::listen(
             SavingSettings::class,
@@ -212,6 +285,29 @@ class SupportServiceProvider extends PackageServiceProvider
             SavingSettings::class,
             SavingSettingsAutoCreate::class,
         );
+
+        // Every model without a package/host policy falls back to the generic
+        // panel resource policy; conventional Policies/* classes still win.
+        Gate::guessPolicyNamesUsing(function (string $class): array {
+            $conventional = Str::replaceFirst('Models', 'Policies', $class) . 'Policy';
+
+            if (class_exists($conventional)) {
+                return [$conventional];
+            }
+
+            if (class_exists($class) && is_subclass_of($class, Model::class)) {
+                return [PanelResourcePolicy::class];
+            }
+
+            return [];
+        });
+
+        // Permissions need explicit teams once several panels (or any tenant
+        // panel) exist. The published config is the source of truth; only the
+        // install/publish bootstrap commands are allowed before it exists.
+        $this->app->booted(function (): void {
+            $this->assertPermissionTeamsConfiguration();
+        });
 
         // Register the builder macros
         BuilderMacros::register();
@@ -315,6 +411,67 @@ class SupportServiceProvider extends PackageServiceProvider
         $this->app->afterResolving(HttpKernel::class, $register);
     }
 
+    /**
+     * Permissions need explicit teams once several panels (or any tenant
+     * panel) exist. Only install/publish bootstrap commands are exempt before
+     * config/permission.php has been published.
+     */
+    public function assertPermissionTeamsConfiguration(): void
+    {
+        $panels = Filament::getPanels();
+        $tenantPanelIds = array_values(array_filter(
+            array_keys($panels),
+            fn (string $id): bool => $panels[$id]->hasTenancy(),
+        ));
+
+        if (count($panels) <= 1 && $tenantPanelIds === []) {
+            return;
+        }
+
+        if (config('permission.teams') === true) {
+            return;
+        }
+
+        if ($this->isPermissionBootstrapCommand()) {
+            return;
+        }
+
+        $configState = is_file(config_path('permission.php'))
+            ? '[teams => false]'
+            : 'is not published';
+
+        throw new RuntimeException(
+            "sn-support requires config/permission.php [teams => true] when more than one panel or any tenant panel is registered. config/permission.php {$configState}. "
+            . 'Registered panels: [' . implode(', ', array_keys($panels)) . '].'
+        );
+    }
+
+    protected function isPermissionBootstrapCommand(): bool
+    {
+        if (! $this->app->runningInConsole()) {
+            return false;
+        }
+
+        $argv = $_SERVER['argv'] ?? [];
+        $command = null;
+
+        foreach (array_slice($argv, 1) as $argument) {
+            if (is_string($argument) && $argument !== '' && ! str_starts_with($argument, '-')) {
+                $command = $argument;
+
+                break;
+            }
+        }
+
+        if (! is_string($command)) {
+            return false;
+        }
+
+        return $command === 'vendor:publish'
+            || $command === 'package:discover'
+            || str_ends_with($command, ':install');
+    }
+
     protected function getAssetPackageName(): ?string
     {
         return 'wsmallnews/support';
@@ -350,6 +507,7 @@ class SupportServiceProvider extends PackageServiceProvider
             RunScheduledTasksCommand::class,
             SyncExchangeRatesCommand::class,
             ChangeBaseCurrencyCommand::class,
+            SyncPermissionsCommand::class,
         ];
     }
 

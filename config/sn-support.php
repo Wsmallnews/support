@@ -1,6 +1,10 @@
 <?php
 
 use Wsmallnews\Support\Enums\ContentType;
+use Wsmallnews\Support\Filament\Resources\ActivityLogs\ActivityLogResource;
+use Wsmallnews\Support\Filament\Resources\ExchangeRates\ExchangeRateResource;
+use Wsmallnews\Support\Filament\Resources\Roles\RoleResource;
+use Wsmallnews\Support\Filament\Resources\ScheduledTasks\ScheduledTaskResource;
 use Wsmallnews\Support\Models;
 use Wsmallnews\Support\Models\Team;
 
@@ -431,5 +435,47 @@ return [
 
         /** Overlapping expire minutes (minutes) */
         'overlapping_expire_minutes' => 5,
+    ],
+
+    /**
+     * 后台默认注册的资源与页面（每个站点一份实例）。
+     * 注释掉条目即全局下线；应用侧经 SupportPlugin::make()->resources()/pages()/bundle()
+     * 追加或按 class 覆盖（overrides 合并）。
+     */
+    'panel_register' => [
+        'resources' => [
+            RoleResource::class,
+            ActivityLogResource::class,
+            ScheduledTaskResource::class,
+            ExchangeRateResource::class,
+        ],
+        'pages' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Permissions
+    |--------------------------------------------------------------------------
+    |
+    | Permission nodes are owned by the packages and synced per panel guard.
+    | Every non-tenant panel must declare its Spatie team id explicitly here;
+    | tenant panels use the current Filament tenant. Node names never contain
+    | the tenant id.
+    |
+    */
+    'permission' => [
+        /**
+         * Explicit panel id => Spatie team id map for non-tenant panels.
+         * A panel missing here fails closed instead of sharing a platform team.
+         *
+         * @var array<string, int|string>
+         */
+        'panel_team_ids' => [],
+
+        /** Role name that may use every permission node in its panel. */
+        'super_admin_role' => 'super_admin',
+
+        /** Module id assigned to components outside any registered package. */
+        'application_module' => 'app',
     ],
 ];

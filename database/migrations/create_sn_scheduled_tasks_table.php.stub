@@ -13,6 +13,7 @@ return new class extends Migration
             $table->engine = 'InnoDB';
             $table->id();
             $table->unsignedBigInteger('team_id')->nullable()->comment('团队ID');
+            $table->string('site', 64)->nullable()->after('team_id')->comment('站点');
 
             $table->morphs('schedulable');
             $table->string('action', 50)->comment('动作: publish/unpublish/price_change/...');
@@ -28,6 +29,7 @@ return new class extends Migration
             $table->index(['status', 'scheduled_at']);
             $table->index(['schedulable_type', 'schedulable_id', 'status']);
             $table->index('team_id');
+            $table->index('site');
         });
     }
 

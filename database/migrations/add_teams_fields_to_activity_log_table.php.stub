@@ -10,14 +10,18 @@ return new class extends Migration
     {
         Schema::table('activity_log', function (Blueprint $table) {
             $table->unsignedBigInteger('team_id')->nullable()->after('id')->comment('团队ID');
+            $table->string('site', 64)->nullable()->after('team_id')->comment('站点');
             $table->index('team_id');
+            $table->index('site');
         });
     }
 
     public function down()
     {
         Schema::table('activity_log', function (Blueprint $table) {
-            $table->dropColumn('team_id');
+            $table->dropIndex(['team_id']);
+            $table->dropIndex(['site']);
+            $table->dropColumn(['team_id', 'site']);
         });
     }
 };
