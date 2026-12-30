@@ -226,11 +226,11 @@ CmsPlugin::make()
 
 ### 面板小部件（Filament Widget）
 
-- 面板的站点由 `ResolvePanelSiteContext` 中间件在请求进入时绑定（site = panel，frontend = null），并已注册为 Livewire 持久化中间件；Widget 直接用 `app(SiteContext::class)->site()`；记录级数据仍用 `siteContext($partition)` / `forSite(...)`，租户由 `tenant()` 收口。
+- 面板的站点由 `ResolvePanelSiteContext` 中间件在请求进入时绑定（site = panel，frontend = null），并已注册为 Livewire 持久化中间件；Widget 可直接读 `site` 属性，未传时回退 `app(SiteContext::class)->requireSite()`；记录级数据仍用 `siteContext($partition)` / `forSite(...)`，租户由 `tenant()` 收口。
 - 面板请求的模块归属读 `app(SiteContext::class)->panelModule()`（由当前 resource/page 配置推导，dashboard/auth 为 null）；需要可生成前台 URL 的入口读 `panelFrontend()`。两者都存在时，`frontend()` 仍然保持 `null`，不要用 panel 的模块替代前台语义。
-- 写法：继承 `Filament\Widgets\Base`，或直接继承 `Filament\Widgets\Widget`；不要再从页面传 `siteId`，也不要在 Widget 中查 `SiteRegistry`。
-- 需要宿主 page/resource 的配置信息（`moduleId` / `partition` / `relatedPartition`）时，由宿主在创建 Widget 时传入，Widget use `Concerns\ResolvesWidgetConfiguration`（提供与页面对齐的 `getModuleId()` / `getPartition()` / `getRelatedPartition()` / `getDataSpace()`）；不要在 Widget 里静态查 resource 或从记录猜配置。
-- 需要站点时读上下文：`app(SiteContext::class)->site()` / `requireSite()`；上下文由面板中间件保证存在。
+- 写法：继承 `Filament\Widgets\Base`（已 use `ResolvesWidgetConfiguration`），或直接继承 `Filament\Widgets\Widget` 并自行 use；不要再从页面传 `siteId`，也不要在 Widget 中查 `SiteRegistry`。
+- 宿主数据上下文（`site` / `moduleId` / `partition` / `relatedPartition`）由宿主在创建 Widget 时显式传入，Widget 通过 `ResolvesWidgetConfiguration` 的 `getSite()` / `getModuleId()` / `getPartition()` / `getRelatedPartition()` / `getDataSpace()` 读取；不要在 Widget 里静态查 resource 或从记录猜配置。Widget 的权限节点固定归属 Widget 自身模块与 `main` 分区（`AuthorizesPanelWidget` + `PermissionManager`），不随宿主的 `partition` 变化。
+- 需要站点时读 `getSite()` 或上下文：`app(SiteContext::class)->site()` / `requireSite()`；上下文由面板中间件保证存在。
 
 ### 操作者与目标实体接口
 
