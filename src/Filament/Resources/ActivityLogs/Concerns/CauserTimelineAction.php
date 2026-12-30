@@ -19,6 +19,7 @@ use Wsmallnews\Support\Filament\Resources\ActivityLogs\ActivityLogResource;
 class CauserTimelineAction extends Action
 {
     use ChecksPanelPermission;
+
     protected ?Closure $modifyQueryUsing = null;
 
     protected function setUp(): void

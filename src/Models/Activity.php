@@ -14,6 +14,7 @@ use Wsmallnews\Support\Support\Utils;
 class Activity extends ModelsActivity
 {
     use BelongsToSite;
+
     /** Searchable fields for global search. */
     public static array $keywordSearchFields = ['description'];
 
