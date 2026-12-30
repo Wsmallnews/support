@@ -3,9 +3,11 @@
 namespace Wsmallnews\Support\Filament\Resources\ActivityLogs\Concerns;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Spatie\Activitylog\Models\Activity;
 use Spatie\Activitylog\Support\Config as ActivitylogConfig;
+use Wsmallnews\Support\Features\Site\SiteContext;
 
 class SubjectTimelineAction extends CauserTimelineAction
 {
@@ -35,6 +37,8 @@ class SubjectTimelineAction extends CauserTimelineAction
                 'query' => $query,
             ]) ?? $query;
         }
+
+        $query = app(SiteContext::class)->applySiteScope($query instanceof Relation ? $query->getQuery() : $query);
 
         $activities = $query->with([
             'causer',

@@ -8,12 +8,15 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 use UnitEnum;
+use Wsmallnews\Support\Filament\Concerns\HasPartition;
 use Wsmallnews\Support\Filament\Resources\ExchangeRates\Schemas\ExchangeRateForm;
 use Wsmallnews\Support\Filament\Resources\ExchangeRates\Tables\ExchangeRatesTable;
 use Wsmallnews\Support\Models\ExchangeRate;
 
 abstract class BaseResource extends Resource
 {
+    use HasPartition;
+
     /** Exchange rates are a global dictionary (no team_id column): never add a tenant scope. */
     protected static bool $isScopedToTenant = false;
 

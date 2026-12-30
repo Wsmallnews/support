@@ -8,12 +8,17 @@ use Filament\Forms\Components\ViewField;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use Spatie\Activitylog\Models\Activity;
 use Spatie\Activitylog\Support\Config as ActivitylogConfig;
+use Wsmallnews\Support\Features\Site\SiteContext;
+use Wsmallnews\Support\Filament\Concerns\ChecksPanelPermission;
+use Wsmallnews\Support\Filament\Resources\ActivityLogs\ActivityLogResource;
 
 class CauserTimelineAction extends Action
 {
+    use ChecksPanelPermission;
     protected ?Closure $modifyQueryUsing = null;
 
     protected function setUp(): void
@@ -43,6 +48,7 @@ class CauserTimelineAction extends Action
         $this->modalSubmitAction(false);
         $this->modalCancelAction(false);
         $this->slideOver();
+        $this->authorize(fn (): bool => static::canPanelPermission('viewAny', ActivityLogResource::class));
     }
 
     /** Custom query constraints. */
@@ -79,6 +85,8 @@ class CauserTimelineAction extends Action
                 'query' => $query,
             ]) ?? $query;
         }
+
+        $query = app(SiteContext::class)->applySiteScope($query instanceof Relation ? $query->getQuery() : $query);
 
         $activities = $query->with([
             'causer',

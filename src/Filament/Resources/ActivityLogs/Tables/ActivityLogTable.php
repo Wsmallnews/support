@@ -17,10 +17,11 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Spatie\Activitylog\Support\Config as ActivitylogConfig;
 use Wsmallnews\Support\Enums\ActivityLogEvent;
 use Wsmallnews\Support\Filament\Actions\ActionComponents;
+use Wsmallnews\Support\Filament\Concerns\ChecksPanelPermission;
 use Wsmallnews\Support\Filament\Filters\FilterComponents;
+use Wsmallnews\Support\Filament\Resources\ActivityLogs\ActivityLogResource;
 use Wsmallnews\Support\Filament\Resources\ActivityLogs\Concerns\SubjectTimelineAction;
 use Wsmallnews\Support\Filament\Resources\ActivityLogs\Exports\ActivityLogExporter;
 use Wsmallnews\Support\Filament\Tables\ColumnComponents;
@@ -28,6 +29,8 @@ use Wsmallnews\Support\Helpers\FilamentModelHelper;
 
 class ActivityLogTable
 {
+    use ChecksPanelPermission;
+
     public static function configure(Table $table): Table
     {
         return $table
@@ -199,7 +202,7 @@ class ActivityLogTable
             type: 'causer',
             label: __('sn-support::activity.table.filter.causer'),
             options: function () {
-                $causerTypes = ActivitylogConfig::activityModel()::query()
+                $causerTypes = ActivityLogResource::getEloquentQuery()
                     ->distinct()
                     ->whereNotNull('causer_type')
                     ->pluck('causer_type', 'causer_type');
@@ -216,7 +219,7 @@ class ActivityLogTable
             type: 'subject',
             label: __('sn-support::activity.table.filter.subject'),
             options: function () {
-                $subjectTypes = ActivitylogConfig::activityModel()::query()
+                $subjectTypes = ActivityLogResource::getEloquentQuery()
                     ->distinct()
                     ->whereNotNull('subject_type')
                     ->pluck('subject_type', 'subject_type');
@@ -227,6 +230,16 @@ class ActivityLogTable
         );
     }
 
+    protected static function canExport(): bool
+    {
+        return ActivityLogResource::can('export');
+    }
+
+    protected static function canRevert(): bool
+    {
+        return static::canPanelPermission('revert', ActivityLogResource::class);
+    }
+
     // ---------------------------- Actions --------------------------------
 
     protected static function exportHeaderAction()
@@ -234,7 +247,8 @@ class ActivityLogTable
         return FilamentExportAction::make()
             ->exporter(ActivityLogExporter::class)
             ->icon(Heroicon::ArrowDownTray)
-            ->color('gray');
+            ->color('gray')
+            ->authorize(fn (): bool => static::canExport());
     }
 
     protected static function revertAction()
@@ -243,6 +257,7 @@ class ActivityLogTable
             ->label(__('sn-support::activity.action.revert.label'))
             ->icon(Heroicon::ArrowUturnLeft)
             ->color('warning')
+            ->authorize(fn (): bool => static::canRevert())
             ->schema(function ($record) {
                 $old = $record->attribute_changes['old'] ?? [];
                 $attributes = $record->attribute_changes['attributes'] ?? [];
@@ -289,8 +304,6 @@ class ActivityLogTable
                 fn ($record) => $record->event === 'updated' &&
                     $record->attribute_changes->has('old') &&
                     $record->subject !== null
-                // &&
-                // (config('filament-activity-log.permissions.enabled') === false || Gate::allows('update', $record))
             );
     }
 
@@ -320,6 +333,7 @@ class ActivityLogTable
             ->requiresConfirmation()
             ->modalHeading(__('sn-support::activity.action.bulk.revert.label'))
             ->modalDescription(__('sn-support::activity.action.bulk.revert.confirmation'))
+            ->authorize(fn (): bool => static::canRevert())
             ->action(function ($records) {
                 $revertedCount = 0;
 
@@ -346,6 +360,7 @@ class ActivityLogTable
         return FilamentExportBulkAction::make()
             ->exporter(ActivityLogExporter::class)
             ->icon(Heroicon::ArrowDownTray)
-            ->color('gray');
+            ->color('gray')
+            ->authorize(fn (): bool => static::canExport());
     }
 }

@@ -10,11 +10,16 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Spatie\Activitylog\Support\Config as ActivitylogConfig;
 use UnitEnum;
+use Wsmallnews\Support\Filament\Concerns\HasPartition;
 use Wsmallnews\Support\Filament\Resources\ActivityLogs\Schemas\ActivityLogInfolist;
 use Wsmallnews\Support\Filament\Resources\ActivityLogs\Tables\ActivityLogTable;
+use Wsmallnews\Support\Filament\Resources\Concerns\ScopedSiteQueries;
 
 abstract class BaseResource extends Resource
 {
+    use HasPartition;
+    use ScopedSiteQueries;
+
     protected static string | BackedEnum | null $navigationIcon = Heroicon::OutlinedDocumentText;
 
     protected static string | BackedEnum | null $activeNavigationIcon = Heroicon::DocumentText;
@@ -65,7 +70,7 @@ abstract class BaseResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        // Only query logs of the default log_name
-        return parent::getEloquentQuery()->where('log_name', config('activitylog.default_log_name'));
+        return static::applySiteScopeToQuery(parent::getEloquentQuery())
+            ->where('log_name', config('activitylog.default_log_name'));
     }
 }

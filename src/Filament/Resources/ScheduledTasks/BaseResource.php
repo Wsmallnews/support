@@ -7,13 +7,19 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
+use Wsmallnews\Support\Filament\Concerns\HasPartition;
+use Wsmallnews\Support\Filament\Resources\Concerns\ScopedSiteQueries;
 use Wsmallnews\Support\Filament\Resources\ScheduledTasks\Schemas\ScheduledTaskInfolist;
 use Wsmallnews\Support\Filament\Resources\ScheduledTasks\Tables\ScheduledTaskTable;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 
 abstract class BaseResource extends Resource
 {
+    use HasPartition;
+    use ScopedSiteQueries;
+
     protected static string | BackedEnum | null $navigationIcon = Heroicon::OutlinedClock;
 
     protected static string | BackedEnum | null $activeNavigationIcon = Heroicon::Clock;
@@ -60,5 +66,10 @@ abstract class BaseResource extends Resource
     public static function infolist(Schema $schema): Schema
     {
         return ScheduledTaskInfolist::configure($schema);
+    }
+
+    public static function getEloquentQuery(): Builder
+    {
+        return static::applySiteScopeToQuery(parent::getEloquentQuery());
     }
 }

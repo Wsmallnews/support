@@ -8,12 +8,18 @@ use Filament\Forms\Components\ViewField;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
+use Wsmallnews\Support\Features\Site\SiteContext;
+use Wsmallnews\Support\Filament\Concerns\ChecksPanelPermission;
+use Wsmallnews\Support\Filament\Resources\ScheduledTasks\ScheduledTaskResource;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 
 /** Shows the scheduled tasks of one record in a slide-over, for row actions or detail pages. */
 class ViewScheduledTasksAction extends Action
 {
+    use ChecksPanelPermission;
+
     protected ?Closure $modifyQueryUsing = null;
 
     protected function setUp(): void
@@ -41,6 +47,7 @@ class ViewScheduledTasksAction extends Action
         $this->modalSubmitAction(false);
         $this->modalCancelAction(false);
         $this->slideOver();
+        $this->authorize(fn (): bool => static::canPanelPermission('viewAny', ScheduledTaskResource::class));
     }
 
     /** Custom query constraints. */
@@ -70,6 +77,8 @@ class ViewScheduledTasksAction extends Action
                 'query' => $query,
             ]) ?? $query;
         }
+
+        $query = app(SiteContext::class)->applySiteScope($query instanceof Relation ? $query->getQuery() : $query);
 
         return $query->orderBy('scheduled_at', 'asc')->limit(50)->get();
     }
