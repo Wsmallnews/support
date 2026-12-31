@@ -276,6 +276,18 @@ site without a `domain` matches every host, so registering it alongside a
 domained site on the same prefix throws `InvalidSiteException` at boot instead
 of silently shadowing one of the two route groups.
 
+`domain` and `prefix` may contain the tenant placeholder `{tenant:slug}` as a
+host label, e.g. `{tenant:slug}.example.com`, or as a whole path segment, e.g.
+`{tenant:slug}` or `{tenant:slug}/shop`. A placeholder matches one host label /
+one path segment and always binds by slug; any other placeholder is rejected.
+Nested prefixes are allowed; more segments win over fewer, then more static
+characters, and an exact host beats a wildcard on the same prefix. An empty
+prefix (or `/`) serves the host root and matches every path at the lowest
+priority, so a domain-templated root frontend and a `/shop` frontend can share
+a host. The extracted
+`tenant` is read before the route's `tenant` parameter, so `sn_route()` keeps
+filling the tenant parameter for URL generation.
+
 `module_id` is injected by the registering plugin, so cross-module registration needs no manual declaration.
 
 ### Exceptions
@@ -464,7 +476,8 @@ Sitemap::config('sn-cms', ['domain' => 'cms.example.com'], $site)
     ->robots('sn-cms', ['disallow' => ['cms/search']]);
 ```
 
-- `robots.txt` contains the Filament panel paths, the registered disallow rules and one `Sitemap:` line per registered frontend site.
+- `robots.txt` contains the Filament panel paths, the registered disallow rules and one `Sitemap:` line per registered frontend site. Sitemap routes that need a tenant parameter (e.g. `{tenant:slug}`) are skipped by default because the root file cannot know the tenant.
+- `Sitemap::robotsUsing(fn (array $lines, $request) => $lines)` replaces the rendered lines (return a string for the full text); use it to advertise per-tenant sitemaps. Without a callback the output is unchanged.
 - `Sitemap::render($module, $site)` renders the XML, `Sitemap::getSources($module, $site)` / `getConfig($module, $site)` / `resolveConfig($module, $site, $key)` read it; every read names its module first.
 - The rendered sitemap is cached as a whole; call `Sitemap::flush($module, $site)` after content changes.
 
@@ -711,7 +724,7 @@ Filament resources:
 
 ### Multi-tenancy
 
-Every deployment ships the `teams` table, so `sn-support.tenant_model` is always configured. Whether a request is tenant-scoped is decided by the site mode (frontend) or the panel's tenancy (admin) — never by the config value. `ResolveSiteContext` is registered as a global Livewire persistent middleware (alias `sn-resolve-site-context`): it resolves the site from the route name (or an explicit plugin parameter) and, for Tenant-mode sites, the tenant from the route's `tenant` parameter by `slug` (narrowed by the site's `tenantType`).
+Every deployment ships the `teams` table, so `sn-support.tenant_model` is always configured. Whether a request is tenant-scoped is decided by the site mode (frontend) or the panel's tenancy (admin) — never by the config value. `ResolveSiteContext` is registered as a global Livewire persistent middleware (alias `sn-resolve-site-context`): it resolves the site from the matched frontend (or an explicit plugin parameter) and, for Tenant-mode sites, the tenant from the frontend template parameters, falling back to the route's `tenant` parameter, by `slug` (narrowed by the site's `tenantType`).
 
 The package ships a base tenant model (`Wsmallnews\Support\Models\Team`) for the `teams` table (`name`, `avatar_url`, `slug`, `status`, `options`). Extend it in the host app when the tenant needs app-specific relations, then point the config at the subclass:
 

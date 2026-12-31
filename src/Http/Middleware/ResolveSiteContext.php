@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Wsmallnews\Support\Exceptions\InvalidSiteException;
-use Wsmallnews\Support\Features\Site\Frontend;
+use Wsmallnews\Support\Features\Site\FrontendMatch;
 use Wsmallnews\Support\Features\Site\Site;
 use Wsmallnews\Support\Features\Site\SiteContext;
 use Wsmallnews\Support\Features\Site\SiteRegistry;
@@ -19,8 +19,9 @@ use Wsmallnews\Support\Support\Utils as SupportUtils;
  *
  * 1. the site — by the request host + path prefix of a registered frontend,
  *    or by an explicit plugin parameter: `sn-resolve-site-context:sn-app`;
- * 2. the tenant — only when the site is in Tenant mode, bound from the route's
- *    {tenant} parameter and narrowed by the site's tenant type.
+ * 2. the tenant — only when the site is in Tenant mode, bound from the tenant
+ *    parameter extracted by the frontend template or from the route's {tenant},
+ *    narrowed by the site's tenant type.
  *
  * Both are written to SiteContext once, so downstream code has a single source.
  * Registered as a Livewire persistent middleware: updates hit /livewire/update
@@ -32,14 +33,14 @@ class ResolveSiteContext
 
     public function handle($request, Closure $next, ?string $pluginId = null): Response
     {
-        $frontend = $pluginId !== null
-            ? $this->frontendFor($pluginId, $request)
-            : $this->registry->frontends()->match($request->getHost(), $request->path());
+        $match = $pluginId !== null
+            ? $this->matchForPlugin($pluginId, $request)
+            : $this->registry->frontends()->matchRequest($request->getHost(), $request->path());
 
-        $site = $frontend === null ? null : $this->registry->get($frontend->siteKey);
+        $site = $match === null ? null : $this->registry->get($match->frontend->siteKey);
 
         if ($site instanceof Site) {
-            app(SiteContext::class)->set($site, $frontend, $this->resolveTenant($request, $site));
+            app(SiteContext::class)->set($site, $match->frontend, $this->resolveTenant($request, $site, $match->parameters));
         }
 
         return $next($request);
@@ -52,12 +53,12 @@ class ResolveSiteContext
      * frontend per site, so a plugin serving several sites is only ambiguous
      * when neither the request nor the registry can pick one.
      */
-    protected function frontendFor(string $pluginId, $request): ?Frontend
+    protected function matchForPlugin(string $pluginId, $request): ?FrontendMatch
     {
-        $matched = $this->registry->frontends()->match($request->getHost(), $request->path());
+        $matched = $this->registry->frontends()->matchRequest($request->getHost(), $request->path());
 
         if ($matched !== null) {
-            return $matched->pluginId === $pluginId ? $matched : null;
+            return $matched->frontend->pluginId === $pluginId ? $matched : null;
         }
 
         $frontends = $this->registry->frontends()->forPlugin($pluginId);
@@ -70,17 +71,21 @@ class ResolveSiteContext
             ));
         }
 
-        return $frontends === [] ? null : reset($frontends);
+        return $frontends === [] ? null : new FrontendMatch(reset($frontends));
     }
 
-    /** Tenant of a Tenant-mode site; null for Platform and Aggregate sites. */
-    protected function resolveTenant($request, Site $site): ?Model
+    /**
+     * Tenant of a Tenant-mode site; null for Platform and Aggregate sites.
+     *
+     * @param  array<string, string>  $parameters  Parameters extracted from the frontend template
+     */
+    protected function resolveTenant($request, Site $site, array $parameters = []): ?Model
     {
         if (! $site->mode->isTenant()) {
             return null;
         }
 
-        $value = $request->route()?->parameter('tenant');
+        $value = $parameters['tenant'] ?? $request->route()?->parameter('tenant');
 
         if ($value instanceof Model) {
             return $value;

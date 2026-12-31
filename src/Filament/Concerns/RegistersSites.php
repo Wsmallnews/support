@@ -39,7 +39,8 @@ trait RegistersSites
 
     /**
      * Declare this plugin's frontend entry. The data space is not chosen here:
-     * it is the panel's site. Omitted prefix means the plugin's short name.
+     * it is the panel's site. Omitted prefix means the plugin's short name; an
+     * empty prefix serves the host root.
      * A plugin has at most one frontend per site; module behavior options can
      * be set on the same builder with option()/options().
      */

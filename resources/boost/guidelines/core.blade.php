@@ -167,7 +167,7 @@ CmsPlugin::make()
     ->pages([FooterNavigationPage::class]);
 ```
 
-- `frontend()`：`frontend(?Closure $configure)`；可配置 `domain` / `prefix` / `routeNamePrefix` / `middleware` / `authGuard` / `authUserType` / `routable` / `label` / `option()` / `options()`。一个插件在一个站点只有一个前端入口；不同插件各有自己的入口（cms 的 `/cms`、shop 的 `/shop`），按 host + 最长路径前缀匹配。模块自己的行为配置放在这里，`Site::getFrontendOption($module, $name, $default)` 读取时优先该 frontend 的 options，再回落模块 config 的 `options`。
+- `frontend()`：`frontend(?Closure $configure)`；可配置 `domain` / `prefix` / `routeNamePrefix` / `middleware` / `authGuard` / `authUserType` / `routable` / `label` / `option()` / `options()`。一个插件在一个站点只有一个前端入口；不同插件各有自己的入口（cms 的 `/cms`、shop 的 `/shop`），按 host + 路径模板匹配（段数多的前缀优先，同前缀精确域名优先于通配）。`domain` / `prefix` 可带租户占位符 `{tenant:slug}`（只支持这一种写法，按 slug 解析）：域名里如 `{tenant:slug}.example.com`，前缀里如 `{tenant:slug}`、`{tenant:slug}/shop`；嵌套前缀允许，由使用方决定 URL 结构；`prefix` 传空串或 `/` 表示占域名根（匹配任意路径，优先级最低），子域名模式可直接把首页放在域名根。模块自己的行为配置放在这里，`Site::getFrontendOption($module, $name, $default)` 读取时优先该 frontend 的 options，再回落模块 config 的 `options`。
 - 条目三形态：裸类名 / `Class => [overrides]` / `[Class, [overrides]]`。同一个类要多份实例时必须自带 `key`（不同路由/不同分区）。
 - 配置 key 由插件 id + 类名或显式 `key` 派生；同一 panel 内 `(class, key)` 重复、slug 重复都会注册期抛。
 - **条目只允许 `partition`，不允许 `site` / `scope_type` / `scope_id`**：站点永远是 panel 的，分区只负责在站内命名数据切片。
@@ -181,7 +181,7 @@ CmsPlugin::make()
 |---|---|---|
 | 内容编排 | `CompositionRegistry` | `register($module, ['type' => ..., 'component' => ...])`、`registerPurposes()`、`getTypeForms()` |
 | 搜索 | `Search` | 写 `config($module, $config, $site)` / `registers($module, ...)`；读 `search($query, $site)` / `resolvePage($site)` |
-| Sitemap | `Sitemap` | 写 `config($module, ...)` / `registers($module, ...)` / `robots($module)` / `routes($module, $site)`；读 `render($site)` / `flush($site)` |
+| Sitemap | `Sitemap` | 写 `config($module, ...)` / `registers($module, ...)` / `robots($module)` / `robotsUsing($closure)` / `routes($module, $site)`；读 `render($site)` / `flush($site)` |
 | Feed | `Feed` | 写 `config($module, ...)` / `register($module, $name, [...], $site)` / `routes($module, $site)`；读 `getFeeds($site)` / `render($site)` / `flush()` |
 | SEO | `Seo` | `config($module, [...], $site)` / `init($module)` / 链式 `title()` 等 / `render()` |
 | 定时任务 | `ScheduledTask` | `registers($morphType, [...])` / `scheduleRepeater()` |

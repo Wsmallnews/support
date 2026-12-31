@@ -5,6 +5,7 @@ namespace Wsmallnews\Support\Features\Sitemap;
 use Carbon\CarbonInterface;
 use Closure;
 use Filament\Facades\Filament;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -39,6 +40,13 @@ class SitemapRegistry
      * @var Collection<string, Collection<string, Collection<int, array<string, mixed>>>> module => siteId => sources
      */
     protected Collection $sources;
+
+    /**
+     * Optional caller hook that rewrites the rendered robots.txt lines.
+     *
+     * @var (Closure(array<int, string>, Request): (array<int, string>|string))|null
+     */
+    protected ?Closure $robotsRenderer = null;
 
     public function __construct()
     {
@@ -88,6 +96,19 @@ class SitemapRegistry
     public function robots(string $module, array $rules): static
     {
         $this->robotsRules->put($module, array_merge($this->robotsRules->get($module, []), $rules));
+
+        return $this;
+    }
+
+    /**
+     * Override the rendered robots.txt lines; the callback receives the default
+     * lines and the current request and returns lines or the full text.
+     *
+     * @param  (Closure(array<int, string>, Request): (array<int, string>|string))|null  $callback
+     */
+    public function robotsUsing(?Closure $callback): static
+    {
+        $this->robotsRenderer = $callback;
 
         return $this;
     }
@@ -192,7 +213,19 @@ class SitemapRegistry
             }
         }
 
-        return implode("\n", array_values(array_unique($lines))) . "\n";
+        $lines = array_values(array_unique($lines));
+
+        if ($this->robotsRenderer !== null) {
+            $rendered = ($this->robotsRenderer)($lines, request());
+
+            if (is_string($rendered)) {
+                return $rendered;
+            }
+
+            $lines = array_values($rendered);
+        }
+
+        return implode("\n", $lines) . "\n";
     }
 
     /** Drop the cached sitemap of one module on one site. */

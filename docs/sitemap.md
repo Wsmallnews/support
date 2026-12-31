@@ -35,6 +35,9 @@ Sitemap::config('sn-cms', $sitemapOptions, $site)
 
 Sitemap::render('sn-cms', $site);    // 该模块在该站点的 sitemap XML
 Sitemap::renderRobots();    // 全局 robots.txt
+
+// 可选：调用方自行改写 robots 行（返回行数组，或返回完整文本）；不设置时输出不变
+Sitemap::robotsUsing(fn (array $lines, $request) => [...$lines, 'Sitemap: https://first.example.com/sitemap.xml']);
 ```
 
 站点 `sitemap.enabled = false` 时（对齐 feed/search 的门控语义）：`{prefix}/sitemap.xml` 端点不注册、URL 来源不注册（未注册即空），该站点不出现在 robots 的 Sitemap 行——但搜索页的 robots 禁爬规则照常收集（与 sitemap 开关无关）。
@@ -118,7 +121,7 @@ Sitemap::renderRobots();    // 全局 robots.txt
 ## 7. 边界与常见坑
 
 - `urls` 必须返回数组，`loc` 为空会被丢弃；`lastmod` 无法解析时该字段省略；
-- 带 `{tenant}` 参数的站点不会出现在根 `robots.txt` 的 Sitemap 行（根文件不知道具体租户）；
+- 带 `{tenant}` 参数的站点不会出现在根 `robots.txt` 的 Sitemap 行（根文件不知道具体租户）；需要按租户域输出时由调用方用 `robotsUsing()` 自行决定，包不内置租户规则；
 - 缓存 key 含 `tenant + site + host + module`，内容变更后要 `Sitemap::flush($module, $site)`；
 - `sitemap.enabled = false` 只影响该站点的 sitemap 端点与来源（未注册即空），robots 的搜索禁爬照常。
 

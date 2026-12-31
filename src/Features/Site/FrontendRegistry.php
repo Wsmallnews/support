@@ -7,10 +7,10 @@ use Wsmallnews\Support\Exceptions\InvalidSiteException;
 /**
  * Registry of frontend entries, rebuilt from panels at boot.
  *
- * Lookup is "host + path prefix": the request host must equal the entry's host
- * (or the entry accepts every host) and the entry's prefix must be a whole
- * leading segment of the request path. The longest prefix wins, so `/shop` and
- * `/shop/vip` never shadow each other by registration order.
+ * Lookup is "host + path prefix": the host must match the entry's host
+ * template (or the entry accepts every host) and the prefix template must match
+ * a whole leading segment run. The most specific prefix wins, so nested
+ * prefixes never shadow each other by registration order.
  */
 final class FrontendRegistry
 {
@@ -30,8 +30,6 @@ final class FrontendRegistry
         if (isset($this->frontends[$uid])) {
             throw InvalidSiteException::duplicateFrontend($uid, $frontend->siteKey);
         }
-
-        $claimed = null;
 
         if ($frontend->routable) {
             $address = $frontend->address();
@@ -104,39 +102,53 @@ final class FrontendRegistry
      */
     public function match(string $host, string $path): ?Frontend
     {
+        return $this->matchRequest($host, $path)?->frontend;
+    }
+
+    /**
+     * Resolve the frontend a request belongs to, with template parameters.
+     *
+     * @param  string  $host  Request host without scheme
+     * @param  string  $path  Request path without a leading slash
+     */
+    public function matchRequest(string $host, string $path): ?FrontendMatch
+    {
         $host = strtolower(trim($host));
         $path = trim($path, '/');
 
         $matched = null;
-        $matchedLength = -1;
+        $matchedWeight = -1;
+        $matchedHostRank = -1;
+        $matchedParameters = [];
 
         foreach ($this->frontends as $frontend) {
             if (! $frontend->routable) {
                 continue;
             }
 
-            $frontendHost = $frontend->host();
-
-            if ($frontendHost !== null && $frontendHost !== $host) {
+            $hostParameters = $frontend->matchHost($host);
+            if ($hostParameters === null) {
                 continue;
             }
 
-            $prefix = $frontend->path();
-
-            if ($prefix !== '' && $path !== $prefix && ! str_starts_with($path, "{$prefix}/")) {
+            $pathParameters = $frontend->matchPath($path);
+            if ($pathParameters === null) {
                 continue;
             }
 
-            $length = strlen($prefix);
+            $weight = $frontend->pathWeight();
+            $hostRank = $frontend->hostRank();
 
-            // An exact host beats a wildcard on the same prefix.
-            if ($length > $matchedLength || ($length === $matchedLength && $matched?->host() === null && $frontendHost !== null)) {
+            // A more specific prefix wins; an exact host beats a wildcard on the same prefix.
+            if ($weight > $matchedWeight || ($weight === $matchedWeight && $hostRank > $matchedHostRank)) {
                 $matched = $frontend;
-                $matchedLength = $length;
+                $matchedWeight = $weight;
+                $matchedHostRank = $hostRank;
+                $matchedParameters = array_merge($hostParameters, $pathParameters);
             }
         }
 
-        return $matched;
+        return $matched === null ? null : new FrontendMatch($matched, $matchedParameters);
     }
 
     public function flush(): void

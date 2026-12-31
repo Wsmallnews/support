@@ -48,7 +48,7 @@ final class FrontendConfig
         return $this;
     }
 
-    /** URL prefix below the host, e.g. "cms". Defaults to the plugin's short name. */
+    /** URL prefix below the host, e.g. "cms"; empty (or "/") serves the host root. Defaults to the plugin's short name. */
     public function prefix(string $prefix): static
     {
         $this->prefix = trim($prefix, '/');

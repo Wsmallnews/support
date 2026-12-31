@@ -16,6 +16,7 @@ use Wsmallnews\Support\Features\Sitemap\SitemapRegistry;
  * @method static static register(string $module, array $source, Site $site)
  * @method static static registers(string $module, array $sources, Site $site)
  * @method static static robots(string $module, array $rules)
+ * @method static static robotsUsing(?\Closure $callback)
  * @method static void routes(string $module, Site $site)
  * @method static Collection<int, array<string, mixed>> getSources(string $module, Site $site)
  * @method static mixed getConfig(string $module, Site $site, ?string $key = null, mixed $default = null)
