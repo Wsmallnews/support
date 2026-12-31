@@ -17,7 +17,6 @@ use Illuminate\Support\Str;
 use Wsmallnews\Support\Exceptions\InvalidSiteException;
 use Wsmallnews\Support\Features\Money\MoneyManager;
 use Wsmallnews\Support\Features\Site\SiteContext;
-use Wsmallnews\Support\Support\Utils;
 
 if (! function_exists('get_sn')) {
     /**
@@ -151,22 +150,6 @@ if (! function_exists('href_format')) {
         }
 
         return new HtmlString($html);
-    }
-}
-
-if (! function_exists('files_url')) {
-    function files_url($originalFiles, $disk = null)
-    {
-        $disk = $disk ?? Utils::getFilesystemDisk();
-
-        $files = Arr::wrap($originalFiles);
-
-        $diskUrl = config('filesystems.disks.' . $disk . '.url');
-        $files = Arr::map($files, function ($file) use ($diskUrl) {
-            return str($file)->startsWith(['http://', 'https://', 'data:image/']) ? $file : $diskUrl . '/' . $file;
-        });
-
-        return Arr::accessible($originalFiles) ? $files : Arr::first($files);
     }
 }
 

@@ -175,33 +175,6 @@ return [
     |
     */
     'form_components' => [
-        /** Upload component default configuration */
-        'upload' => [
-            /** Visibility */
-            'visibility' => 'public',
-            /** Downloadable */
-            'downloadable' => true,
-            /** Openable */
-            'openable' => true,
-            /** Reorderable (valid for multi-file upload) */
-            'reorderable' => true,
-            /** Append files mode (valid for multi-file upload) */
-            'append_files' => true,
-            /** Maximum number of files (valid for multi-file upload) */
-            'max_files' => 10,
-            /** Maximum file size, default 120MB */
-            'max_size' => 122880,
-            /** Image preview height, default 200px */
-            'image_preview_height' => '200',
-            /**
-             * (valid for multi-file upload) Panel layout: 'compact', 'grid', 'compact circle'
-             * - compact: Default layout, images in a single row
-             * - grid: Grid layout, images in multiple rows
-             * - compact circle: Circle avatar layout
-             */
-            'panel_layout' => 'grid',
-        ],
-
         'editor' => [
             /** Maximum content length, default null (unlimited) */
             'max_length' => null,

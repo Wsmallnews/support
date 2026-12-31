@@ -208,7 +208,7 @@ class ColumnComponents
         $imageClass = $modelType === 'identifiable' ? 'sn-avatar' : 'sn-image';
         $imageHtml = '<div class="' . $imageClass . '">';
         if ($coverUrl) {
-            $imageHtml .= '<img class="w-full h-full object-cover" src="' . files_url($coverUrl) . '" alt="' . $title . '" />';
+            $imageHtml .= '<img class="w-full h-full object-cover" src="' . e(media_url($coverUrl)) . '" alt="' . $title . '" />';
         } else {
             $imageHtml .= '<div class="sn-image-placeholder">
                 ' . svg($modelType === 'identifiable' ? 'heroicon-m-user' : 'heroicon-m-photo')->toHtml() . '

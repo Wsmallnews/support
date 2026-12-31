@@ -7,12 +7,13 @@ use Filament\Forms;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
+use Wsmallnews\Media\Filament\Forms\MediaPicker;
 use Wsmallnews\Support\Enums\ContentType;
 use Wsmallnews\Support\Support\Utils as SupportUtils;
 
 /**
- * Content type switcher. Relies on the host's richEditor(), markdownEditor() and
- * plainImageUpload() factories so editors pick up the shared editor and upload config.
+ * Content type switcher. Relies on the host's richEditor() and markdownEditor()
+ * factories, plus the media package MediaPicker for the images type.
  */
 trait HasContentTypeGroup
 {
@@ -21,8 +22,8 @@ trait HasContentTypeGroup
     /**
      * Content type group bound to a morphOne content relation: content_type switches the
      * editor (textarea, richtext, markdown or images) and everything is stored in the related
-     * content column; images are stored as a JSON array of paths. Saving is internal, so
-     * Create and Edit pages need no content handling.
+     * content column; images are stored as a JSON array of media value objects. Saving is
+     * internal, so Create and Edit pages need no content handling.
      *
      * @param  array<int, ContentType|string>|null  $types  Allowed types; null uses the global config or every type
      * @param  ContentType|string|null  $defaultType  Default type; null uses the global config or Richtext
@@ -87,12 +88,13 @@ trait HasContentTypeGroup
                     ->required($required)
                     ->hintAction($previewAction)
                     ->visible(fn (Get $get): bool => static::normalizeContentType($get('content_type')) === ContentType::Markdown),
-                ContentType::Images => static::plainImageUpload('content_images')
+                ContentType::Images => MediaPicker::make('content_images')
                     ->label($detailLabel)
                     ->directory($directory)
+                    ->acceptImages()
                     ->multiple()
                     ->required($required)
-                    ->panelLayout('compact')        // Stacked layout, one image per row
+                    ->itemsLayout('list')        // Stacked layout, one image per row
                     ->hintAction($previewAction)
                     ->visible(fn (Get $get): bool => static::normalizeContentType($get('content_type')) === ContentType::Images),
             };
@@ -222,7 +224,11 @@ trait HasContentTypeGroup
         if ($type === ContentType::Images) {
             $decoded = json_decode((string) ($value ?? ''), true);
 
-            $data['content_images'] = is_array($decoded) ? array_values($decoded) : [];
+            $data['content_images'] = collect(is_array($decoded) ? $decoded : [])
+                ->map(fn ($item) => is_string($item) && filled($item) ? ['path' => $item] : $item)
+                ->filter(fn ($item) => is_array($item) && filled($item['path'] ?? null))
+                ->values()
+                ->all();
         } else {
             $data['content_' . $type->value] = $value;
         }
@@ -231,7 +237,7 @@ trait HasContentTypeGroup
     }
 
     /**
-     * Map the virtual field back onto the content column (images encoded as JSON).
+     * Map the virtual field back onto the content column (images encoded as JSON value objects).
      *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>

@@ -22,10 +22,6 @@
 ```php
 use Wsmallnews\Support\Filament\Forms\FormComponents;
 
-FormComponents::mediaImageUpload('avatar', 'avatars');   // Spatie Media Library
-FormComponents::mediaFileUpload('attachment', 'files');
-FormComponents::plainImageUpload('cover');               // 直接存 disk，路径进字段
-FormComponents::plainFileUpload('document');
 FormComponents::markdownEditor('description');
 FormComponents::richEditor('content');
 
@@ -34,9 +30,9 @@ FormComponents::orderColumnInput();                              // 排序字段
 FormComponents::contentTypeGroup(types: [...], defaultType: ...); // 多态 content 关联
 ```
 
-- 上传组件自动应用 `form_components.upload`（disk、visibility、maxFiles、maxSize、imagePreviewHeight、panelLayout 等）。
+- 上传组件统一使用 `Wsmallnews\Media\Filament\Forms\MediaPicker` / `FilePicker`，读取统一走 `media_url()` / `media_urls()`（默认不查库，列表无需 `media_preload()`）；仅在调用 `resolvedUrl()` / `downloadUrl()` 的列表上用 `media_preload()`，服务端读本地私有文件用 `media_path()`。
 - 编辑器组件自动应用 `form_components.editor`（maxLength、附件盘/可见性/大小、toolbar、浮动工具栏、textColors）。
-- `contentTypeGroup()` 内部完成 content 关联的读写，Create/Edit 页面无需任何 content 处理代码；`images` 类型存 JSON 路径数组。
+- `contentTypeGroup()` 内部完成 content 关联的读写，Create/Edit 页面无需任何 content 处理代码；`images` 类型使用 `MediaPicker`，存 JSON 媒体值对象数组。
 
 #### FilterComponents
 
@@ -251,14 +247,13 @@ CmsPlugin::make()
 - 基础租户模型 `Models\Team`（`teams` 表：`name` / `avatar_url` / `slug` / `status` / `options`，实现 `HasAvatar` + `HasName`）；**推荐宿主继承后**把 `tenant_model` 指向子类，再补 `users()` 等业务关系。状态枚举 `Enums\TeamStatus`（`enabled` / `disabled`）。
 - 辅助函数：`current_tenant()`（面板取 Filament 租户，前台取 `SiteContext::tenant()`，`?->getKey()` 取 id）/ `is_in_panel()` / `sn_route()`（仅对 `{tenant:slug}` 路由补参数；缺租户直接抛异常，非 slug 绑定也抛异常）。租户查询 scope：`scopeTenant()` 按当前上下文（站点模式 / 面板 tenancy）严格过滤，显式跨租户用 `allTenants()`，指定租户用 `forTenant($id)`。
 - 站点设置仓库 `Tenant\Settings\Repositories\DatabaseSettingsRepository`（表 `sn_site_settings`）：行按站点 `site` + 租户（`team_id IS NULL` = 平台行），无站点上下文 fail-closed；宿主 `config/settings.php` 必须注册 `site_database` 仓库（support 启动期校验，缺失直接抛），`SettingsRepositoryGuard::assertRegistered()`。
-- `media-library` 的 `media_observer` 必须换成 support 的实现，否则删记录会连带删文件。
 
 ### 站点认证（SiteContext）
 
 身份解析收敛到站点上下文，组件不读 `request()->attributes`，也不判断 member/user 分叉：
 
 - **配置**：站点 `options.auth.guard`（回落 `{pluginId}.options.auth.guard`，再兜底 `web`）/ `options.auth.user_type`（回落模块默认，再兜底 `user`）。站点级覆盖写 `options(['auth' => ['guard' => 'admin', 'user_type' => 'user']])`。
-- **注册解析器**：`SiteContext::registerAuthUser('member', fn (Site $site, string $guard) => ...)`；每种类型由所属模块注册——user 包注册 `user`（guard 用户），member 包注册 `member`（guard 用户 → `Member::findOrCreate`）。support 只提供注册表。
+- **注册解析器**：`SiteContext::registerAuthUser('member', fn (Site $site, string $guard) => ...)`；每种类型由所属模块注册——user 包注册 `user`（guard 用户），member 包注册 `member`（guard 用户 → `Utils::getMemberModel()::findOrCreate`）。support 只提供注册表。
 - **读取**：`getAuthUser()` 返回站点认证主体（`auth.user_type = member` 时是 Member，为 `user` 时是 User）；`getUser()` 始终返回 guard 用户模型；两者都每个请求解析一次（`getAuthUser()` 缓存，`set()` 换站点时失效）；`getGuard()` / `getAuthUserType()` / `option('auth.guard')`。
 - **面板 / console** 没有站点：`getAuthUser()` / `getUser()` 返回 `null`，组件通过 `HasAuth` 的 props 接收用户；`this->getAuthUser()` 优先用显式 props，其次站点。
 - 站点声明了未注册的 `user_type` 直接抛 `unknownAuthUser`（fail-closed，不静默当成未登录）。
@@ -300,7 +295,7 @@ CmsPlugin::make()
 | `text_highlight($text, $query)` | 关键词高亮（已转义，`<mark>` 包裹） |
 | `sn_badge_color()` / `sn_text_color()` | 语义色 → class + style |
 | `href_format()` | 生成 href / target / wire:navigate |
-| `files_url()` | 文件 URL 解析 |
+| `media_url()` / `media_urls()` / `media_path()` / `media_preload()` | 媒体 URL（默认无查询）、本地绝对路径、显式解析场景预热（来自 `wsmallnews/media`） |
 
 ### 命名空间速查
 

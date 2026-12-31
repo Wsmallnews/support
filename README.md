@@ -23,7 +23,7 @@ composer require wsmallnews/support:^1.0
 php artisan sn-support:install
 ```
 
-`sn-support:install` publishes this package's config and migrations, publishes the third-party resources it manages (media-library, laravel-settings, laravel-activitylog), then offers to run `migrate`. Add `--no-deps` to publish only this package.
+`sn-support:install` publishes this package's config and migrations, publishes the third-party resources it manages (laravel-settings, laravel-activitylog), then offers to run `migrate`. Add `--no-deps` to publish only this package.
 
 Individual publish tags:
 
@@ -59,7 +59,6 @@ All keys live in `config/sn/support.php` (read as `config('sn.support.*')`):
 | `action_components.table_toolbar_actions.group` | `true` | Wrap bulk actions in a `BulkActionGroup` |
 | `action_components.table_toolbar_actions.trigger` | `button` | `button`, `icon_button` or `link` |
 | `action_components.table_toolbar_actions.{icon,label,color,size,outlined,tooltip}` | `null` / `false` | Trigger appearance |
-| `form_components.upload.*` | see file | `visibility`, `downloadable`, `openable`, `reorderable`, `append_files`, `max_files`, `max_size`, `image_preview_height`, `panel_layout` |
 | `form_components.editor.max_length` | `null` | Editor character limit |
 | `form_components.editor.file_attachment.*` | see file | `visibility`, `max_size` |
 | `form_components.editor.markdown.toolbar_buttons` | see file | Markdown toolbar layout |
@@ -85,7 +84,7 @@ All keys live in `config/sn/support.php` (read as `config('sn.support.*')`):
 
 | Factory | Description |
 |---|---|
-| `FormComponents` | Upload, editor, content type group, enum toggles, order column and money inputs |
+| `FormComponents` | Editor, content type group, enum toggles, order column and money inputs (uploads live in `wsmallnews/media`) |
 | `FilterComponents` | Status, morph and date range filters |
 | `ActionComponents` | Delete, edit, toggle, switch and error-isolating bulk actions |
 | `ColumnComponents` | Content, model, relation, morph and money table columns |
@@ -116,7 +115,7 @@ Factories apply `config('sn.support.*')` defaults. When you use a factory, do no
 - **Enums** — `ContentType`, `CompositionStatus`, `PageStatus`, `ScheduledTaskStatus`, `ActivityLogEvent`.
 - **SMS** — `Features\Sms` on top of `overtrue/easy-sms`.
 - **Tenant settings** — a database settings repository for `spatie/laravel-settings`.
-- **Observers** — activity log and media library observers.
+- **Observers** — activity log observer.
 - **Middleware** — `ResolveSiteContext` (site + tenant in one pass) and `ResolveSeo` (aliases `sn-resolve-site-context` / `sn-resolve-seo`).
 
 ## Usage
@@ -147,10 +146,6 @@ A partition defaults to `main`; tables that carry no partition column simply hav
 ```php
 use Wsmallnews\Support\Filament\Forms\FormComponents;
 
-FormComponents::mediaImageUpload('avatar', 'avatars');   // Spatie Media Library
-FormComponents::mediaFileUpload('attachment', 'files');
-FormComponents::plainImageUpload('cover');               // stored on the disk, path in the column
-FormComponents::plainFileUpload('document');
 FormComponents::markdownEditor('description');
 FormComponents::richEditor('content');
 FormComponents::enumsToggleButtons(PostStatus::class, 'status');
@@ -759,7 +754,7 @@ Plugin settings use `Tenant\Settings\Repositories\DatabaseSettingsRepository` wi
 
 Additional repositories of your own are unrestricted.
 
-For activity log, point `activity_model` at `Wsmallnews\Support\Models\Activity`. For media library, point `media_observer` at `Wsmallnews\Support\Observers\MediaLibrary\MediaObserver`; the default observer deletes files along with the media record, which breaks order items that still reference them.
+For activity log, point `activity_model` at `Wsmallnews\Support\Models\Activity`. Media uploads and URL helpers live in `wsmallnews/media`.
 
 ## Install commands
 
@@ -823,7 +818,6 @@ Conventions:
 | `text_highlight($text, $query)` | Escaped keyword highlighting with `<mark>` |
 | `sn_badge_color()` / `sn_text_color()` | Semantic colour to class and style |
 | `href_format($url, $newTab, $spaMode)` | `href` / `target` / `wire:navigate` attributes |
-| `files_url($files, $disk)` | File URL resolution |
 | `exception_log($e, $name, $message)` | Structured exception logging |
 | `through_cache($key, $callback, $store, $force, $ttl)` | Cache-through reads |
 | `tree_to_flatten($tree)` | Flatten a tree collection |

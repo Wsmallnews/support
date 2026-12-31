@@ -32,7 +32,7 @@ class Team extends SupportModel implements HasAvatar, HasName
 
     public function getFilamentAvatarUrl(): ?string
     {
-        return $this->avatar_url ? files_url($this->avatar_url) : null;
+        return $this->avatar_url ? media_url($this->avatar_url) : null;
     }
 
     public function getFilamentName(): string

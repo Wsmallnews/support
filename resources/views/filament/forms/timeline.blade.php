@@ -75,7 +75,7 @@
                             <span class="flex items-center gap-1">
                                 <div class="w-4 h-4 rounded-full overflow-hidden bg-gray-100 dark:bg-gray-800">
                                     @if ($activity->causer->getSnAvatarUrl())
-                                        <img class="w-full h-full" src="{{ files_url($activity->causer->getSnAvatarUrl()) }}" alt="{{ $activity->causer->getSnName() }}" />
+                                        <img class="w-full h-full" src="{{ media_url($activity->causer->getSnAvatarUrl()) }}" alt="{{ $activity->causer->getSnName() }}" />
                                     @else
                                         <div class="sn-image-placeholder sn-motion-scale">
                                             <x-filament::icon :icon="Heroicon::User" class="w-full h-full" aria-hidden="true" />

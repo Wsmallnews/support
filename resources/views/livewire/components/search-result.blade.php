@@ -3,7 +3,7 @@ description and badge. Same contract as custom views: $result and $query. --}}
 
 <div class="w-9 h-9 shrink-0 overflow-hidden rounded-md bg-gray-100 dark:bg-gray-800">
     @if ($result->coverUrl)
-        <img class="w-full h-full object-cover" src="{{ files_url($result->coverUrl) }}" alt="{{ $result->title }}" />
+        <img class="w-full h-full object-cover" src="{{ media_url($result->coverUrl) }}" alt="{{ $result->title }}" />
     @else
         <div class="sn-image-placeholder">
             <x-filament::icon icon="heroicon-m-document-text" class="size-4" aria-hidden="true" />
